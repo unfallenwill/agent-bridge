@@ -132,3 +132,11 @@ claude -p --output-format json --permission-prompts none --permission-mode <mode
 | 8 | 工作目录无效 | `--cwd` 不是目录 |
 
 agent 返回非零时，脚本自身的退出码是 4 或 7，`agent_exit_code` 里保留 agent 的原始码。
+
+## 扩展：新增一个 agent
+
+`scripts/agent_bridge.py` 里每个 agent 一个 adapter 类，模块级 `ADAPTERS` 注册表是唯一真源。
+新增可执行 agent：写一个继承 `ExecutableAdapter` 的类，实现 `name` / `models_source` / `build_command(...)` / `extract_final_message(...)` / `probe_command()` / `parse_models(text)`，再登记进 `ADAPTERS`。
+只做发现的 agent：继承 `AgentAdapter`，不实现 `build_command`。
+权限映射写在 adapter 自己的 `PERMISSION` 字典里；不支持的权限模式抛 `UnsupportedPermission`，`run` 统一映射成退出码 5 / `unsupported`。
+`AGENTS`（可执行）和 `DISCOVERY_AGENTS`（发现顺序）都从注册表派生，`run` / `list` 主流程不需要再改。

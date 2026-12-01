@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""Behaviour tests for scripts/agent_bridge.py.
+
+The golden fixtures in tests/golden/dry_run.json pin the exact command line
+each adapter builds. Everything else (message extraction, model parsing,
+list/status output) is pinned here.
+"""
+
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SKILL_DIR = Path(__file__).resolve().parent.parent
+SCRIPT = SKILL_DIR / "scripts" / "agent_bridge.py"
+GOLDEN = Path(__file__).resolve().parent / "golden" / "dry_run.json"
+
+
+def load_module():
+    spec = importlib.util.spec_from_file_location("agent_bridge", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+bridge = load_module()
+
+
+def run_cli(args, cwd=None):
+    """Run the bridge CLI as a subprocess and return (returncode, stdout, stderr)."""
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), *args],
+        cwd=str(cwd) if cwd else None,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    return proc.returncode, proc.stdout, proc.stderr
+
+
+def strip_exe(command):
+    """Drop the executable (and the Windows cmd.exe shim) from a command."""
+    tokens = list(command)
+    if (
+        len(tokens) >= 4
+        and os.path.basename(tokens[0]).lower() in ("cmd.exe", "cmd")
+        and tokens[1] == "/d"
+        and tokens[2] == "/c"
+    ):
+        return tokens[4:]
+    return tokens[1:]
+
+
+class GoldenDryRunTest(unittest.TestCase):
+    """Every golden case must reproduce the exact adapter command line."""
+
+    def setUp(self):
+        self.cases = json.loads(GOLDEN.read_text(encoding="utf-8"))
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.tmp_path = Path(self.tmp.name)
+        self.brief = self.tmp_path / "brief.md"
+        self.brief.write_text("do the thing\n", encoding="utf-8")
+        self.cwd = self.tmp_path / "workdir"
+        self.cwd.mkdir()
+        self.cwd_variants = {
+            str(self.cwd),
+            str(self.cwd.resolve()),
+            str(self.tmp_path / "workdir"),
+        }
+
+    def normalize(self, command):
+        args = strip_exe(command)
+        out = []
+        for token in args:
+            for variant in self.cwd_variants:
+                token = token.replace(variant, "<cwd>")
+            out.append(token)
+        return out
+
+    def test_golden_cases(self):
+        self.assertEqual(len(self.cases), 10)
+        for case in self.cases:
+            with self.subTest(case=case["case"]):
+                argv = [
+                    "run",
+                    *case["argv"],
+                    "--brief", str(self.brief),
+                    "--cwd", str(self.cwd),
+                    "--dry-run",
+                ]
+                code, out, _err = run_cli(argv)
+                self.assertEqual(code, case["exit_code"])
+                payload = json.loads(out)
+                self.assertEqual(payload.get("error_category"), case["error_category"])
+                if case["args"] is None:
+                    self.assertNotIn("command", payload)
+                else:
+                    self.assertEqual(self.normalize(payload["command"]), case["args"])
+
+
+class ExtractFinalMessageTest(unittest.TestCase):
+    def test_mcode(self):
+        adapter = bridge.ADAPTERS["mcode"]
+        cases = [
+            ('{"final_message":"done"}', "done"),
+            ('{"result":"r"}', "r"),
+            ('{"output":"o"}', "o"),
+            ("raw text", "raw text"),
+            ("{}", "{}"),
+        ]
+        for stdout, expected in cases:
+            with self.subTest(stdout=stdout):
+                self.assertEqual(adapter.extract_final_message(stdout), expected)
+
+    def test_claude(self):
+        adapter = bridge.ADAPTERS["claude"]
+        self.assertEqual(adapter.extract_final_message('{"result":"ok"}'), "ok")
+        self.assertEqual(adapter.extract_final_message("boom"), "boom")
+
+    def test_codex(self):
+        adapter = bridge.ADAPTERS["codex"]
+        two_lines = (
+            '{"type":"item.completed","item":{"type":"agent_message","text":"a"}}\n'
+            '{"type":"item.completed","item":{"type":"agent_message","text":"b"}}'
+        )
+        self.assertEqual(adapter.extract_final_message(two_lines), "a\nb")
+        self.assertEqual(adapter.extract_final_message('{"type":"x"}'), '{"type":"x"}')
+
+
+class ParseModelsTest(unittest.TestCase):
+    def test_mcode(self):
+        adapter = bridge.ADAPTERS["mcode"]
+        payload = json.dumps({
+            "providers": [
+                {"models": ["a", {"id": "b"}, "a"]},
+                {"models": [{"name": "c"}]},
+            ]
+        })
+        self.assertEqual(adapter.parse_models(payload), ["a", "b", "c"])
+        with self.assertRaises(ValueError):
+            adapter.parse_models("{}")
+
+    def test_codex(self):
+        adapter = bridge.ADAPTERS["codex"]
+        self.assertEqual(
+            adapter.parse_models(json.dumps({"models": [{"slug": "x"}, "y"]})),
+            ["x", "y"],
+        )
+
+    def test_claude(self):
+        adapter = bridge.ADAPTERS["claude"]
+        text = "  --model <model>  Model. (e.g., 'fable', 'opus', 'sonnet')\n  --other x"
+        self.assertEqual(adapter.parse_models(text), ["fable", "opus", "sonnet"])
+
+    def test_pi(self):
+        adapter = bridge.ADAPTERS["pi"]
+        text = "provider model ctx\nopenai gpt-4 8k"
+        self.assertEqual(adapter.parse_models(text), ["openai/gpt-4"])
+
+    def test_qoder(self):
+        adapter = bridge.ADAPTERS["qoder"]
+        self.assertEqual(adapter.parse_models("MODEL\nm1\nm2"), ["m1", "m2"])
+
+    def test_codebuddy(self):
+        adapter = bridge.ADAPTERS["codebuddy"]
+        self.assertEqual(
+            adapter.parse_models("--model  Currently supported: (a, b)"),
+            ["a", "b"],
+        )
+
+
+class ListCommandTest(unittest.TestCase):
+    def test_list_no_models(self):
+        code, out, _err = run_cli(["list", "--no-models"])
+        self.assertEqual(code, 0)
+        rows = json.loads(out)
+        self.assertEqual([row["agent"] for row in rows], ["mcode", "codex", "claude", "pi", "qoder", "codebuddy"])
+        self.assertEqual([row["supported"] for row in rows], [True, True, True, False, False, False])
+        for row in rows:
+            self.assertIsNone(row["models"])
+            self.assertIsNone(row["models_error"])
+
+
+class StatusCommandTest(unittest.TestCase):
+    def test_status(self):
+        code, out, _err = run_cli(["status"])
+        self.assertEqual(code, 0)
+        payload = json.loads(out)
+        for key in ("initialized", "path", "config", "errors"):
+            self.assertIn(key, payload)
+
+
+class SourceStructureTest(unittest.TestCase):
+    def test_no_per_agent_branching(self):
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertEqual(source.count("if agent =="), 0)
+        self.assertEqual(source.count("elif agent =="), 0)
+
+    def test_registry_order(self):
+        self.assertEqual(
+            list(bridge.ADAPTERS),
+            ["mcode", "codex", "claude", "pi", "qoder", "codebuddy"],
+        )
+        self.assertEqual(bridge.AGENTS, ("mcode", "codex", "claude"))
+        self.assertEqual(
+            bridge.DISCOVERY_AGENTS,
+            ("mcode", "codex", "claude", "pi", "qoder", "codebuddy"),
+        )
+
+    def test_discovery_agents_have_no_build_command(self):
+        for name in ("pi", "qoder", "codebuddy"):
+            self.assertFalse(hasattr(bridge.ADAPTERS[name], "build_command"))
+
+
+if __name__ == "__main__":
+    unittest.main()

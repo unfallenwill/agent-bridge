@@ -1,0 +1,266 @@
+[
+  {
+    "case": "mcode_ws",
+    "argv": [
+      "--agent",
+      "mcode",
+      "--effort",
+      "low",
+      "--permission",
+      "workspace"
+    ],
+    "exit_code": 0,
+    "error_category": null,
+    "args": [
+      "exec",
+      "--cwd",
+      "<cwd>",
+      "--output-format",
+      "json",
+      "--effort",
+      "low",
+      "--permission",
+      "smart",
+      "--prompt-mode",
+      "coding",
+      "--timeout",
+      "1800s",
+      "--input",
+      "-"
+    ]
+  },
+  {
+    "case": "mcode_full",
+    "argv": [
+      "--agent",
+      "mcode",
+      "--effort",
+      "high",
+      "--permission",
+      "full",
+      "--model",
+      "foo"
+    ],
+    "exit_code": 0,
+    "error_category": null,
+    "args": [
+      "exec",
+      "--cwd",
+      "<cwd>",
+      "--output-format",
+      "json",
+      "--effort",
+      "high",
+      "--permission",
+      "full",
+      "--prompt-mode",
+      "coding",
+      "--model",
+      "foo",
+      "--timeout",
+      "1800s",
+      "--input",
+      "-"
+    ]
+  },
+  {
+    "case": "mcode_ro",
+    "argv": [
+      "--agent",
+      "mcode",
+      "--effort",
+      "low",
+      "--permission",
+      "readonly"
+    ],
+    "exit_code": 5,
+    "error_category": "unsupported",
+    "args": null
+  },
+  {
+    "case": "codex_ws",
+    "argv": [
+      "--agent",
+      "codex",
+      "--effort",
+      "low",
+      "--permission",
+      "workspace"
+    ],
+    "exit_code": 0,
+    "error_category": null,
+    "args": [
+      "exec",
+      "--cd",
+      "<cwd>",
+      "--json",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "workspace-write",
+      "-c",
+      "model_reasoning_effort=low",
+      "-"
+    ]
+  },
+  {
+    "case": "codex_ro",
+    "argv": [
+      "--agent",
+      "codex",
+      "--effort",
+      "medium",
+      "--permission",
+      "readonly",
+      "--model",
+      "bar"
+    ],
+    "exit_code": 0,
+    "error_category": null,
+    "args": [
+      "exec",
+      "--cd",
+      "<cwd>",
+      "--json",
+      "--skip-git-repo-check",
+      "--sandbox",
+      "read-only",
+      "--model",
+      "bar",
+      "-c",
+      "model_reasoning_effort=medium",
+      "-"
+    ]
+  },
+  {
+    "case": "codex_full",
+    "argv": [
+      "--agent",
+      "codex",
+      "--effort",
+      "high",
+      "--permission",
+      "full"
+    ],
+    "exit_code": 0,
+    "error_category": null,
+    "args": [
+      "exec",
+      "--cd",
+      "<cwd>",
+      "--json",
+      "--skip-git-repo-check",
+      "--dangerously-bypass-approvals-and-sandbox",
+      "-c",
+      "model_reasoning_effort=high",
+      "-"
+    ]
+  },
+  {
+    "case": "claude_ws",
+    "argv": [
+      "--agent",
+      "claude",
+      "--effort",
+      "low",
+      "--permission",
+      "workspace"
+    ],
+    "exit_code": 0,
+    "error_category": null,
+    "args": [
+      "-p",
+      "--output-format",
+      "json",
+      "--permission-prompts",
+      "none",
+      "--permission-mode",
+      "acceptEdits",
+      "--effort",
+      "low",
+      "--allowedTools",
+      "Bash(python3:*),Bash(python:*),Bash(pytest:*),Bash(npm:*),Bash(pnpm:*),Bash(npx:*),Bash(yarn:*),Bash(node:*),Bash(go:*),Bash(cargo:*),Bash(make:*),Bash(git diff:*),Bash(git status:*),Bash(git ls-files:*)",
+      "-"
+    ]
+  },
+  {
+    "case": "claude_ws_nover",
+    "argv": [
+      "--agent",
+      "claude",
+      "--effort",
+      "low",
+      "--permission",
+      "workspace",
+      "--no-verify-tools"
+    ],
+    "exit_code": 0,
+    "error_category": null,
+    "args": [
+      "-p",
+      "--output-format",
+      "json",
+      "--permission-prompts",
+      "none",
+      "--permission-mode",
+      "acceptEdits",
+      "--effort",
+      "low",
+      "-"
+    ]
+  },
+  {
+    "case": "claude_ro",
+    "argv": [
+      "--agent",
+      "claude",
+      "--effort",
+      "medium",
+      "--permission",
+      "readonly",
+      "--model",
+      "sonnet"
+    ],
+    "exit_code": 0,
+    "error_category": null,
+    "args": [
+      "-p",
+      "--output-format",
+      "json",
+      "--permission-prompts",
+      "none",
+      "--permission-mode",
+      "plan",
+      "--effort",
+      "medium",
+      "--model",
+      "sonnet",
+      "-"
+    ]
+  },
+  {
+    "case": "claude_full",
+    "argv": [
+      "--agent",
+      "claude",
+      "--effort",
+      "high",
+      "--permission",
+      "full"
+    ],
+    "exit_code": 0,
+    "error_category": null,
+    "args": [
+      "-p",
+      "--output-format",
+      "json",
+      "--permission-prompts",
+      "none",
+      "--permission-mode",
+      "bypassPermissions",
+      "--allow-dangerously-skip-permissions",
+      "--effort",
+      "high",
+      "-"
+    ]
+  }
+]
