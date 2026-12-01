@@ -251,6 +251,98 @@ class StatusCommandTest(unittest.TestCase):
             self.assertIn(key, payload)
 
 
+class HelpTest(unittest.TestCase):
+    """Every command prints a man style page on -h/--help."""
+
+    MAN_SECTIONS = ("NAME", "SYNOPSIS", "DESCRIPTION", "OPTIONS", "EXAMPLES",
+                    "EXIT STATUS", "SEE ALSO")
+
+    PAGES = (
+        ["--help"],
+        ["run", "--help"],
+        ["list", "--help"],
+        ["status", "--help"],
+        ["config", "--help"],
+        ["config", "set", "--help"],
+    )
+
+    def page(self, args):
+        code, out, _err = run_cli(args)
+        self.assertEqual(code, 0)
+        return out
+
+    def assert_sections(self, text):
+        lines = [line.rstrip() for line in text.splitlines()]
+        index = {}
+        for section in self.MAN_SECTIONS:
+            matches = [i for i, line in enumerate(lines)
+                       if line == section or line.startswith(section + ":")]
+            self.assertTrue(matches, "missing section " + section)
+            index[section] = matches[0]
+        order = ["NAME", "DESCRIPTION", "OPTIONS", "EXAMPLES",
+                 "EXIT STATUS", "SEE ALSO"]
+        positions = [index[section] for section in order]
+        self.assertEqual(positions, sorted(positions),
+                         "sections are not in man page order")
+        self.assertLess(index["SYNOPSIS"], index["NAME"])
+
+    def test_every_command_has_all_sections(self):
+        for args in self.PAGES:
+            with self.subTest(args=args):
+                self.assert_sections(self.page(args))
+
+    def test_top_level_has_commands_and_files(self):
+        text = self.page(["--help"])
+        self.assert_sections(text)
+        lines = [line.rstrip() for line in text.splitlines()]
+        self.assertIn("COMMANDS:", lines)
+        self.assertIn("FILES", lines)
+        self.assertIn("config.json", text)
+
+    def test_run_page_documents_the_important_options(self):
+        text = self.page(["run", "--help"])
+        self.assert_sections(text)
+        for token in ("--resume", "session_id", "--permission", "--dry-run",
+                      "--timeout", "--no-verify-tools", "--brief", "--cwd",
+                      "--model", "--effort", "--agent"):
+            self.assertIn(token, text)
+        # the three permission modes and their meaning
+        for mode in ("workspace", "readonly", "full"):
+            self.assertIn(mode, text)
+        self.assertIn("isolated environment", text)
+        # resolution order: an explicit flag wins over config.json
+        self.assertIn("explicit", text)
+        self.assertIn("config.json", text)
+
+    def test_list_page_documents_supported_and_no_models(self):
+        text = self.page(["list", "--help"])
+        self.assert_sections(text)
+        self.assertIn("supported", text)
+        self.assertIn("--no-models", text)
+        self.assertIn("no child process is started", text)
+
+    def test_status_page_documents_the_four_keys(self):
+        text = self.page(["status", "--help"])
+        self.assert_sections(text)
+        for key in ("initialized", "path", "config", "errors"):
+            self.assertIn(key, text)
+
+    def test_config_set_page_documents_values_and_atomic_write(self):
+        text = self.page(["config", "set", "--help"])
+        self.assert_sections(text)
+        for agent in ("mcode", "codex", "claude", "qoder"):
+            self.assertIn(agent, text)
+        for effort in ("low", "medium", "high"):
+            self.assertIn(effort, text)
+        self.assertIn("atomic", text)
+
+    def test_config_page_lists_its_subcommand(self):
+        text = self.page(["config", "--help"])
+        self.assert_sections(text)
+        self.assertIn("COMMANDS:", [line.rstrip() for line in text.splitlines()])
+        self.assertIn("set", text)
+
+
 class SourceStructureTest(unittest.TestCase):
     def test_no_per_agent_branching(self):
         source = SCRIPT.read_text(encoding="utf-8")

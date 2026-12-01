@@ -826,45 +826,430 @@ def list_agents(args):
     return EXIT_OK
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(prog="agent-bridge", description=__doc__)
-    sub = parser.add_subparsers(dest="verb", required=True)
+# --------------------------------------------------------------------------
+# Help pages
+# --------------------------------------------------------------------------
 
-    run_p = sub.add_parser("run", help="run a brief with one execution agent")
-    run_p.add_argument("--agent", choices=AGENTS,
-                       help="execution agent; defaults to the agent stored in config.json")
-    run_p.usage = ("agent-bridge run [-h] [--agent {mcode,codex,claude,qoder}] --brief BRIEF "
-                   "[--cwd CWD] [--model MODEL] [--effort {low,medium,high}] "
-                   "[--permission {workspace,readonly,full}] [--resume SESSION_ID] "
-                   "[--timeout TIMEOUT] [--dry-run] [--no-verify-tools]")
-    run_p.add_argument("--brief", required=True)
-    run_p.add_argument("--cwd", default=os.getcwd())
-    run_p.add_argument("--model", help="override the model for this run")
-    run_p.add_argument("--effort", choices=EFFORT_LEVELS,
-                       help="override the effort level stored in config.json")
-    run_p.add_argument("--permission", choices=PERMISSIONS, default="workspace")
-    run_p.add_argument("--resume", metavar="SESSION_ID",
-                       help="continue an earlier session of the same agent in the same cwd")
-    run_p.add_argument("--timeout", type=int, default=1800, help="seconds before the run is killed")
-    run_p.add_argument("--dry-run", action="store_true", help="print the command without executing")
-    run_p.add_argument("--no-verify-tools", action="store_true",
-                       help="claude only: do not pre-approve test/build commands; the agent can edit but cannot self-verify")
+MAN_SECTIONS = ("NAME", "SYNOPSIS", "DESCRIPTION", "OPTIONS", "EXAMPLES", "EXIT STATUS", "SEE ALSO")
+
+
+class ManHelpFormatter(argparse.RawDescriptionHelpFormatter):
+    """Render argparse output as a man style page.
+
+    The usage line is labelled SYNOPSIS instead of "usage:" and every
+    section heading is upper cased, so the page reads like a manual
+    page: NAME, SYNOPSIS, DESCRIPTION, OPTIONS, EXAMPLES, EXIT STATUS
+    and SEE ALSO.
+    """
+
+    def add_usage(self, usage, actions, groups, prefix=None):
+        """Label the usage line SYNOPSIS unless the caller gave a prefix."""
+        if prefix is None:
+            prefix = "SYNOPSIS: "
+        super().add_usage(usage, actions, groups, prefix)
+
+    def start_section(self, heading):
+        """Upper case the heading, e.g. "options" becomes "OPTIONS"."""
+        super().start_section(heading.upper())
+
+
+def man_epilog(examples, exit_status, see_also, files=None):
+    """Assemble the trailing part of a man style page.
+
+    The parts are EXAMPLES, EXIT STATUS, an optional FILES block and
+    SEE ALSO, each as a section of its own.
+    """
+    parts = ["EXAMPLES\n" + examples, exit_status]
+    if files:
+        parts.append("FILES\n" + files)
+    parts.append("SEE ALSO\n" + see_also)
+    return "\n\n".join(parts)
+
+
+EXIT_STATUS_COMMON = """\
+EXIT STATUS
+    0   success
+    2   bad arguments, not initialized, or missing brief
+    3   the agent CLI is not installed
+    4   authentication failed
+    5   the request is not supported by the selected agent
+    6   the agent run timed out
+    7   the agent run failed
+    8   the working directory is invalid
+"""
+
+EXIT_STATUS_ALWAYS_OK = """\
+EXIT STATUS
+    0   always; the command never fails
+"""
+
+EXIT_STATUS_CONFIG_GROUP = """\
+EXIT STATUS
+    0   success
+    2   no subcommand given, or an invalid value for --agent or --effort
+"""
+
+EXIT_STATUS_CONFIG_SET = """\
+EXIT STATUS
+    0   success
+    2   invalid value for --agent or --effort
+"""
+
+TOP_DESCRIPTION = """\
+NAME
+    agent-bridge - run briefs on mcode, codex, claude or qoder through
+    one interface
+
+DESCRIPTION
+    agent-bridge drives the mcode, codex, claude and qoder command line
+    agents through a single interface. The execution agent and the
+    effort level are chosen once at initialization time and stored in
+    config.json; the --agent and --effort flags are per-call
+    overrides.
+
+    The brief is a UTF-8 text file whose full content is handed to the
+    agent on stdin, so long briefs never hit the command line length
+    limit and never show up in the process list.
+
+    Every subcommand accepts -h/--help and prints a man style page
+    with the sections NAME, SYNOPSIS, DESCRIPTION, OPTIONS, EXAMPLES,
+    EXIT STATUS and SEE ALSO.
+"""
+
+TOP_EXAMPLES = """\
+    agent-bridge status
+    agent-bridge list --no-models
+    agent-bridge config set --agent codex --effort medium
+    agent-bridge run --brief brief.md --cwd /path/to/project
+    agent-bridge run -h
+"""
+
+TOP_FILES = """\
+    <skill root>/config.json
+        Persistent selection of the execution agent and the effort
+        level. The file is created by "agent-bridge config set" and is
+        read by "agent-bridge run" and "agent-bridge status". It holds
+        personal settings and is ignored by git.
+"""
+
+TOP_SEE_ALSO = """\
+    agent-bridge run -h - run one brief with one execution agent
+    agent-bridge list -h - list the installed agent CLIs and models
+    agent-bridge status -h - check the persistent configuration
+    agent-bridge config -h - read or write the persistent settings
+    SKILL.md - the workflow of this skill
+    references/agents.md - agent flags, output fields and exit codes
+"""
+
+RUN_DESCRIPTION = """\
+NAME
+    agent-bridge run - run one brief with one execution agent
+
+DESCRIPTION
+    Runs a single brief file with a single execution agent and prints
+    the result as JSON on stdout.
+
+    The agent and the effort level are resolved in this order: an
+    explicit --agent or --effort wins, then the value stored in
+    config.json, and a missing value is an error (exit code 2,
+    error_category "not_initialized").
+
+    --brief is required. The file must exist and be readable as UTF-8
+    text; its full content is passed to the agent on stdin. --cwd must
+    be an existing directory; it is the working directory of the agent
+    process and the directory a resumed session is bound to.
+
+    The output JSON carries "session_id": the id of the session the
+    agent ran in, to be handed to a later --resume. It is null for a
+    dry run and for agents that report no session id.
+
+    --dry-run still validates the brief, the cwd and the agent
+    installation. It prints the generated command line on stderr and
+    the JSON payload on stdout, but never starts the agent.
+"""
+
+RUN_EXAMPLES = """\
+    agent-bridge run --brief brief.md --cwd /path/to/project
+    agent-bridge run --brief brief.md --cwd . --agent codex --effort high
+    agent-bridge run --brief brief.md --cwd . --model gpt-5-codex
+    agent-bridge run --brief brief.md --cwd . --permission readonly
+    agent-bridge run --brief brief.md --cwd . --dry-run
+    agent-bridge run --brief brief.md --cwd . --resume 0199abcd
+"""
+
+RUN_SEE_ALSO = """\
+    agent-bridge status - check whether the configuration is usable
+    agent-bridge list - list the installed agent CLIs and their models
+    agent-bridge config set - store the agent and the effort level
+    SKILL.md - the workflow of this skill
+    references/agents.md - agent flags, output fields and exit codes
+"""
+
+LIST_DESCRIPTION = """\
+NAME
+    agent-bridge list - show the installed agent CLIs and their models
+
+DESCRIPTION
+    Prints a JSON array to stdout with one row per known agent CLI, in
+    the fixed order mcode, codex, claude, pi, qoder, codebuddy.
+
+    The "supported" field says whether the agent can be executed by
+    "agent-bridge run": true for mcode, codex, claude and qoder, false
+    for pi and codebuddy, which are discovery only.
+
+    With --no-models no child process is started at all; the command
+    only checks whether each CLI is on PATH. Without it the model list
+    of every installed agent is probed with the agent's own command,
+    and a probe that fails or times out leaves models null with
+    models_error explaining why.
+
+    The command never fails.
+"""
+
+LIST_EXAMPLES = """\
+    agent-bridge list
+    agent-bridge list --no-models
+"""
+
+LIST_SEE_ALSO = """\
+    agent-bridge run -h - run one brief with one execution agent
+    agent-bridge status -h - check the persistent configuration
+    references/agents.md - the discovery table and the output fields
+"""
+
+STATUS_DESCRIPTION = """\
+NAME
+    agent-bridge status - report whether config.json exists and is valid
+
+DESCRIPTION
+    Prints a JSON object to stdout describing the persistent
+    configuration.
+
+    The object has four keys: "initialized", true when config.json
+    exists and holds valid values; "path", the absolute path of the
+    configuration file; "config", the parsed object, or null when the
+    configuration is unusable; and "errors", the list of reasons why
+    the configuration is unusable, empty when it is valid.
+
+    A missing file, broken JSON, a missing field or an invalid value
+    all count as not initialized and are explained in "errors".
+
+    The command never fails.
+"""
+
+STATUS_EXAMPLES = """\
+    agent-bridge status
+"""
+
+STATUS_SEE_ALSO = """\
+    agent-bridge config set -h - store the agent and the effort level
+    agent-bridge run -h - run one brief with one execution agent
+    references/agents.md - the configuration fields and their values
+"""
+
+CONFIG_DESCRIPTION = """\
+NAME
+    agent-bridge config - read or write the persistent agent settings
+
+DESCRIPTION
+    Groups the operations on the configuration file that stores the
+    execution agent and the default effort level.
+
+    "agent-bridge config set" writes the file, "agent-bridge status"
+    reports whether it is usable.
+
+    This command is a group only: it has no action of its own and
+    exits with code 2 when no subcommand is given.
+"""
+
+CONFIG_EXAMPLES = """\
+    agent-bridge config set --agent codex --effort medium
+    agent-bridge config set -h
+"""
+
+CONFIG_SEE_ALSO = """\
+    agent-bridge config set -h - store the agent and the effort level
+    agent-bridge status -h - check the persistent configuration
+    references/agents.md - the configuration fields and their values
+"""
+
+CONFIG_SET_DESCRIPTION = """\
+NAME
+    agent-bridge config set - store the execution agent and effort level
+
+DESCRIPTION
+    Writes the execution agent and the default effort level into the
+    configuration file and prints the stored values as JSON.
+
+    Both options are required and their values are validated before
+    anything is written. --agent must be one of mcode, codex, claude
+    or qoder, --effort must be one of low, medium or high. An invalid
+    value exits with code 2 and leaves the file untouched.
+
+    The file is written atomically: the content goes to a temporary
+    file in the same directory and is then moved into place with an
+    atomic rename, so the configuration is never left half written.
+"""
+
+CONFIG_SET_EXAMPLES = """\
+    agent-bridge config set --agent mcode --effort low
+    agent-bridge config set --agent codex --effort medium
+    agent-bridge config set --agent claude --effort high
+    agent-bridge config set --agent qoder --effort medium
+"""
+
+CONFIG_SET_SEE_ALSO = """\
+    agent-bridge status -h - check the persistent configuration
+    agent-bridge run -h - run one brief with one execution agent
+    references/agents.md - the configuration fields and their values
+"""
+
+
+def add_help_option(parser):
+    """Add the -h/--help flag with man page wording."""
+    parser.add_argument(
+        "-h", "--help",
+        action="help",
+        default="show this help page and exit",
+        help="show this help page and exit",
+    )
+
+
+def build_parser():
+    """Build the CLI parser; every page uses the man style formatter."""
+    parser = argparse.ArgumentParser(
+        prog="agent-bridge",
+        add_help=False,
+        formatter_class=ManHelpFormatter,
+        description=TOP_DESCRIPTION,
+        epilog=man_epilog(TOP_EXAMPLES, EXIT_STATUS_COMMON, TOP_SEE_ALSO, TOP_FILES),
+    )
+    add_help_option(parser)
+    sub = parser.add_subparsers(dest="verb", required=True, title="COMMANDS")
+
+    run_p = sub.add_parser(
+        "run",
+        add_help=False,
+        formatter_class=ManHelpFormatter,
+        description=RUN_DESCRIPTION,
+        epilog=man_epilog(RUN_EXAMPLES, EXIT_STATUS_COMMON, RUN_SEE_ALSO),
+        help="run one brief with one execution agent",
+    )
+    add_help_option(run_p)
+    run_p.add_argument(
+        "--agent", choices=AGENTS,
+        help="execution agent; an explicit value wins over the agent stored in "
+             "config.json; one of mcode, codex, claude, qoder",
+    )
+    run_p.add_argument(
+        "--brief", required=True, metavar="BRIEF",
+        help="path to the brief file; required; UTF-8 text, its full content is "
+             "passed to the agent on stdin",
+    )
+    run_p.add_argument(
+        "--cwd", default=os.getcwd(), metavar="CWD",
+        help="working directory of the agent process; defaults to the current "
+             "directory; a resumed session must use the same cwd",
+    )
+    run_p.add_argument(
+        "--model", metavar="MODEL",
+        help="model id for this run; when omitted the agent CLI uses its own "
+             "default model",
+    )
+    run_p.add_argument(
+        "--effort", choices=EFFORT_LEVELS,
+        help="reasoning effort; an explicit value wins over the effort stored in "
+             "config.json; one of low, medium, high",
+    )
+    run_p.add_argument(
+        "--permission", choices=PERMISSIONS, default="workspace",
+        help="permission mode: workspace (default, the agent may edit inside the "
+             "workspace), readonly (no writes; rejected by mcode with exit code 5) "
+             "or full (no sandbox at all; use only in an isolated environment)",
+    )
+    run_p.add_argument(
+        "--resume", metavar="SESSION_ID",
+        help="id of an earlier session to continue; the session must belong to the "
+             "same agent and the same cwd; without it a new session is started",
+    )
+    run_p.add_argument(
+        "--timeout", type=int, default=1800, metavar="SECONDS",
+        help="seconds before the agent subprocess is killed; default 1800",
+    )
+    run_p.add_argument(
+        "--dry-run", action="store_true",
+        help="print the generated command line without executing the agent; the "
+             "brief, the cwd and the agent installation are still validated",
+    )
+    run_p.add_argument(
+        "--no-verify-tools", action="store_true",
+        help="claude only: do not pre-approve the test and build commands; the "
+             "agent can edit but cannot verify its own work",
+    )
     run_p.set_defaults(func=run_agent)
 
-    list_p = sub.add_parser("list", help="show which agent CLIs are installed and probe their model lists")
-    list_p.add_argument("--no-models", action="store_true",
-                         help="only report installation status; do not probe model lists")
+    list_p = sub.add_parser(
+        "list",
+        add_help=False,
+        formatter_class=ManHelpFormatter,
+        description=LIST_DESCRIPTION,
+        epilog=man_epilog(LIST_EXAMPLES, EXIT_STATUS_ALWAYS_OK, LIST_SEE_ALSO),
+        help="show which agent CLIs are installed and probe their model lists",
+    )
+    add_help_option(list_p)
+    list_p.add_argument(
+        "--no-models", action="store_true",
+        help="only report whether each agent CLI is installed; do not probe the "
+             "model lists and do not start any child process",
+    )
     list_p.set_defaults(func=list_agents)
 
-    sub.add_parser("status", help="report whether config.json exists and is valid").set_defaults(func=status_command)
+    status_p = sub.add_parser(
+        "status",
+        add_help=False,
+        formatter_class=ManHelpFormatter,
+        description=STATUS_DESCRIPTION,
+        epilog=man_epilog(STATUS_EXAMPLES, EXIT_STATUS_ALWAYS_OK, STATUS_SEE_ALSO),
+        help="report whether config.json exists and is valid",
+    )
+    add_help_option(status_p)
+    status_p.set_defaults(func=status_command)
 
-    config_p = sub.add_parser("config", help="read or write the persistent agent/effort settings")
-    config_sub = config_p.add_subparsers(dest="config_verb", required=True)
-    set_p = config_sub.add_parser("set", help="write agent and effort into config.json")
-    set_p.add_argument("--agent", choices=AGENTS, required=True)
-    set_p.add_argument("--effort", choices=EFFORT_LEVELS, required=True)
+    config_p = sub.add_parser(
+        "config",
+        add_help=False,
+        formatter_class=ManHelpFormatter,
+        description=CONFIG_DESCRIPTION,
+        epilog=man_epilog(CONFIG_EXAMPLES, EXIT_STATUS_CONFIG_GROUP, CONFIG_SEE_ALSO),
+        help="read or write the persistent agent/effort settings",
+    )
+    add_help_option(config_p)
+    config_sub = config_p.add_subparsers(dest="config_verb", required=True, title="COMMANDS")
+
+    set_p = config_sub.add_parser(
+        "set",
+        add_help=False,
+        formatter_class=ManHelpFormatter,
+        description=CONFIG_SET_DESCRIPTION,
+        epilog=man_epilog(CONFIG_SET_EXAMPLES, EXIT_STATUS_CONFIG_SET, CONFIG_SET_SEE_ALSO),
+        help="write agent and effort into config.json",
+    )
+    add_help_option(set_p)
+    set_p.add_argument(
+        "--agent", choices=AGENTS, required=True,
+        help="execution agent to store; one of mcode, codex, claude, qoder",
+    )
+    set_p.add_argument(
+        "--effort", choices=EFFORT_LEVELS, required=True,
+        help="default effort level to store; one of low, medium, high",
+    )
     set_p.set_defaults(func=config_set_command)
 
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
     args, unknown = parser.parse_known_args(argv)
     if unknown:
         parser.error("unrecognized arguments: " + " ".join(unknown))

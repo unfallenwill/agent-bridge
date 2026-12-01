@@ -51,7 +51,15 @@ agent_bridge.py run [--agent <mcode|codex|claude|qoder>] --brief <file.md> --cwd
 agent_bridge.py list [--no-models]
 agent_bridge.py status
 agent_bridge.py config set --agent <mcode|codex|claude|qoder> --effort <low|medium|high>
+agent_bridge.py -h
+agent_bridge.py run -h
+agent_bridge.py list -h
+agent_bridge.py status -h
+agent_bridge.py config -h
+agent_bridge.py config set -h
 ```
+
+每条命令都支持 `-h` / `--help`，输出 man 风格的纯文本页面：`SYNOPSIS`（调用形式）、`NAME`（一行说明）、`DESCRIPTION`（行为说明）、`OPTIONS`（全部参数）、`EXAMPLES`（调用示例）、`EXIT STATUS`（退出码）、`SEE ALSO`（相关命令与文档）；顶层页面另有 `COMMANDS` 和 `FILES`。参数语义、取值范围和退出码以 `-h` 的输出为准，本文件只作概览，不重复整份帮助文本。
 
 - brief 全文通过 **stdin** 传入，命令行末尾用 `-` 占位（qoder 例外：`-p` 直接读 stdin，命令行里没有位置参数）；长任务书不会撞参数长度上限，也不会在 `ps` 里暴露。
 - `--agent` 和 `--effort` 都是**可选**的，缺省时脚本从 `<skill 根目录>/config.json` 读取；两项都取不到时直接报错，不再有兜底默认值。
