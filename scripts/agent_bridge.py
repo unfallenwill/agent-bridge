@@ -85,7 +85,7 @@ def build_command(agent, tier, cwd, model, permission, timeout, effort_override,
             cmd += ["--model", model]
         if timeout:
             cmd += ["--timeout", f"{timeout}s"]
-        cmd.append("-")
+        cmd += ["--input", "-"]
         return cmd
 
     if agent == "codex":
@@ -140,7 +140,7 @@ def extract_final_message(agent, stdout_text):
             data = json.loads(text)
         except json.JSONDecodeError:
             return text
-        for key in ("final_message", "finalMessage", "result", "message", "text"):
+        for key in ("final_message", "finalMessage", "result", "message", "text", "output"):
             value = data.get(key) if isinstance(data, dict) else None
             if isinstance(value, str) and value:
                 return value
@@ -167,14 +167,25 @@ def extract_final_message(agent, stdout_text):
     return stdout_text.strip()
 
 
+def dump_json(payload):
+    """Serialize JSON, escaping non-ASCII only if stdout cannot encode it."""
+    text = json.dumps(payload, ensure_ascii=False, indent=2)
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    try:
+        text.encode(encoding)
+    except (LookupError, UnicodeEncodeError):
+        text = json.dumps(payload, ensure_ascii=True, indent=2)
+    return text
+
+
 def emit(payload, code, dry_run=False):
     if dry_run:
         shown = {**payload, "stdin_source": payload["brief"]}
         shown.pop("brief", None)
         print(" ".join(shlex.quote(t) for t in shown["command"]) + f" < {shlex.quote(Path(payload['brief']).name)}", file=sys.stderr)
-        print(json.dumps(shown, ensure_ascii=False, indent=2))
+        print(dump_json(shown))
     else:
-        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        print(dump_json(payload))
     return code
 
 
@@ -207,6 +218,13 @@ def run_agent(args):
         )
     except (ValueError, KeyError) as exc:
         return fail(EXIT_UNSUPPORTED, str(exc), "unsupported")
+
+    # On Windows, npm/pip CLI shims are .cmd/.bat files; CreateProcess cannot
+    # launch them directly, so route them through the command interpreter.
+    if os.name == "nt" and cmd:
+        exe = shutil.which(cmd[0])
+        if exe and Path(exe).suffix.lower() in (".cmd", ".bat"):
+            cmd = [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", exe, *cmd[1:]]
 
     base = {
         "agent": args.agent,
