@@ -85,7 +85,15 @@ class GoldenDryRunTest(unittest.TestCase):
         return out
 
     def test_golden_cases(self):
-        self.assertEqual(len(self.cases), 10)
+        self.assertEqual(len(self.cases), 18)
+        self.assertEqual(
+            [case["case"] for case in self.cases[:10]],
+            [
+                "mcode_ws", "mcode_full", "mcode_ro",
+                "codex_ws", "codex_ro", "codex_full",
+                "claude_ws", "claude_ws_nover", "claude_ro", "claude_full",
+            ],
+        )
         for case in self.cases:
             with self.subTest(case=case["case"]):
                 argv = [
@@ -103,6 +111,9 @@ class GoldenDryRunTest(unittest.TestCase):
                     self.assertNotIn("command", payload)
                 else:
                     self.assertEqual(self.normalize(payload["command"]), case["args"])
+                    # a dry run never opens a session, but the key is always there
+                    self.assertIn("session_id", payload)
+                    self.assertIsNone(payload["session_id"])
 
 
 class ExtractFinalMessageTest(unittest.TestCase):
@@ -132,6 +143,49 @@ class ExtractFinalMessageTest(unittest.TestCase):
         )
         self.assertEqual(adapter.extract_final_message(two_lines), "a\nb")
         self.assertEqual(adapter.extract_final_message('{"type":"x"}'), '{"type":"x"}')
+
+    def test_qoder(self):
+        adapter = bridge.ADAPTERS["qoder"]
+        self.assertEqual(adapter.extract_final_message('{"result":"ok"}'), "ok")
+        self.assertEqual(adapter.extract_final_message("plain text"), "plain text")
+
+
+class ExtractSessionIdTest(unittest.TestCase):
+    """Every executable adapter reports the session it ran in, or None."""
+
+    def test_default_adapter_returns_none(self):
+        self.assertIsNone(bridge.AgentAdapter().extract_session_id('{"session_id":"x"}'))
+
+    def test_mcode(self):
+        adapter = bridge.ADAPTERS["mcode"]
+        self.assertEqual(adapter.extract_session_id('{"sessionId":"s1"}'), "s1")
+        self.assertEqual(adapter.extract_session_id('{"session_id":"s2"}'), "s2")
+        self.assertIsNone(adapter.extract_session_id("not json"))
+        self.assertIsNone(adapter.extract_session_id("{}"))
+        self.assertIsNone(adapter.extract_session_id(""))
+
+    def test_codex(self):
+        adapter = bridge.ADAPTERS["codex"]
+        started = '{"type":"thread.started","thread_id":"t1"}'
+        self.assertEqual(adapter.extract_session_id(started), "t1")
+        self.assertEqual(
+            adapter.extract_session_id('{"type":"item.completed"}\n' + started),
+            "t1",
+        )
+        self.assertIsNone(adapter.extract_session_id('{"type":"item.completed"}'))
+        self.assertIsNone(adapter.extract_session_id("not json"))
+
+    def test_claude(self):
+        adapter = bridge.ADAPTERS["claude"]
+        self.assertEqual(adapter.extract_session_id('{"session_id":"c1"}'), "c1")
+        self.assertIsNone(adapter.extract_session_id('{"result":"ok"}'))
+        self.assertIsNone(adapter.extract_session_id("not json"))
+
+    def test_qoder(self):
+        adapter = bridge.ADAPTERS["qoder"]
+        self.assertEqual(adapter.extract_session_id('{"session_id":"c1"}'), "c1")
+        self.assertIsNone(adapter.extract_session_id('{"result":"ok"}'))
+        self.assertIsNone(adapter.extract_session_id("not json"))
 
 
 class ParseModelsTest(unittest.TestCase):
@@ -182,7 +236,7 @@ class ListCommandTest(unittest.TestCase):
         self.assertEqual(code, 0)
         rows = json.loads(out)
         self.assertEqual([row["agent"] for row in rows], ["mcode", "codex", "claude", "pi", "qoder", "codebuddy"])
-        self.assertEqual([row["supported"] for row in rows], [True, True, True, False, False, False])
+        self.assertEqual([row["supported"] for row in rows], [True, True, True, False, True, False])
         for row in rows:
             self.assertIsNone(row["models"])
             self.assertIsNone(row["models_error"])
@@ -208,14 +262,14 @@ class SourceStructureTest(unittest.TestCase):
             list(bridge.ADAPTERS),
             ["mcode", "codex", "claude", "pi", "qoder", "codebuddy"],
         )
-        self.assertEqual(bridge.AGENTS, ("mcode", "codex", "claude"))
+        self.assertEqual(bridge.AGENTS, ("mcode", "codex", "claude", "qoder"))
         self.assertEqual(
             bridge.DISCOVERY_AGENTS,
             ("mcode", "codex", "claude", "pi", "qoder", "codebuddy"),
         )
 
     def test_discovery_agents_have_no_build_command(self):
-        for name in ("pi", "qoder", "codebuddy"):
+        for name in ("pi", "codebuddy"):
             self.assertFalse(hasattr(bridge.ADAPTERS[name], "build_command"))
 
 

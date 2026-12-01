@@ -262,5 +262,223 @@
       "high",
       "-"
     ]
+  },
+  {
+    "case": "qoder_ws",
+    "argv": [
+      "--agent",
+      "qoder",
+      "--effort",
+      "low",
+      "--permission",
+      "workspace"
+    ],
+    "exit_code": 0,
+    "error_category": null,
+    "args": [
+      "-p",
+      "--output-format",
+      "json",
+      "--permission-mode",
+      "accept_edits",
+      "--reasoning-effort",
+      "low",
+      "--cwd",
+      "<cwd>"
+    ]
+  },
+  {
+    "case": "qoder_ro",
+    "argv": [
+      "--agent",
+      "qoder",
+      "--effort",
+      "medium",
+      "--permission",
+      "readonly"
+    ],
+    "exit_code": 0,
+    "error_category": null,
+    "args": [
+      "-p",
+      "--output-format",
+      "json",
+      "--permission-mode",
+      "default",
+      "--reasoning-effort",
+      "medium",
+      "--cwd",
+      "<cwd>"
+    ]
+  },
+  {
+    "case": "qoder_full",
+    "argv": [
+      "--agent",
+      "qoder",
+      "--effort",
+      "high",
+      "--permission",
+      "full"
+    ],
+    "exit_code": 0,
+    "error_category": null,
+    "args": [
+      "-p",
+      "--output-format",
+      "json",
+      "--permission-mode",
+      "bypass_permissions",
+      "--reasoning-effort",
+      "high",
+      "--cwd",
+      "<cwd>"
+    ]
+  },
+  {
+    "case": "mcode_resume",
+    "argv": [
+      "--agent",
+      "mcode",
+      "--effort",
+      "medium",
+      "--permission",
+      "workspace",
+      "--resume",
+      "<sid>"
+    ],
+    "exit_code": 0,
+    "error_category": null,
+    "args": [
+      "exec",
+      "--cwd",
+      "<cwd>",
+      "--output-format",
+      "json",
+      "--effort",
+      "medium",
+      "--permission",
+      "smart",
+      "--prompt-mode",
+      "coding",
+      "--session",
+      "<sid>",
+      "--timeout",
+      "1800s",
+      "--input",
+      "-"
+    ]
+  },
+  {
+    "case": "codex_resume",
+    "argv": [
+      "--agent",
+      "codex",
+      "--effort",
+      "medium",
+      "--permission",
+      "workspace",
+      "--resume",
+      "<sid>"
+    ],
+    "exit_code": 0,
+    "error_category": null,
+    "args": [
+      "exec",
+      "resume",
+      "<sid>",
+      "--json",
+      "--skip-git-repo-check",
+      "-c",
+      "sandbox_mode=workspace-write",
+      "-c",
+      "model_reasoning_effort=medium",
+      "-"
+    ]
+  },
+  {
+    "case": "codex_resume_full",
+    "argv": [
+      "--agent",
+      "codex",
+      "--effort",
+      "high",
+      "--permission",
+      "full",
+      "--resume",
+      "<sid>"
+    ],
+    "exit_code": 0,
+    "error_category": null,
+    "args": [
+      "exec",
+      "resume",
+      "<sid>",
+      "--json",
+      "--skip-git-repo-check",
+      "--dangerously-bypass-approvals-and-sandbox",
+      "-c",
+      "model_reasoning_effort=high",
+      "-"
+    ]
+  },
+  {
+    "case": "claude_resume",
+    "argv": [
+      "--agent",
+      "claude",
+      "--effort",
+      "medium",
+      "--permission",
+      "workspace",
+      "--resume",
+      "<sid>"
+    ],
+    "exit_code": 0,
+    "error_category": null,
+    "args": [
+      "-p",
+      "--output-format",
+      "json",
+      "--permission-prompts",
+      "none",
+      "--permission-mode",
+      "acceptEdits",
+      "--effort",
+      "medium",
+      "--resume",
+      "<sid>",
+      "--allowedTools",
+      "Bash(python3:*),Bash(python:*),Bash(pytest:*),Bash(npm:*),Bash(pnpm:*),Bash(npx:*),Bash(yarn:*),Bash(node:*),Bash(go:*),Bash(cargo:*),Bash(make:*),Bash(git diff:*),Bash(git status:*),Bash(git ls-files:*)",
+      "-"
+    ]
+  },
+  {
+    "case": "qoder_resume",
+    "argv": [
+      "--agent",
+      "qoder",
+      "--effort",
+      "medium",
+      "--permission",
+      "workspace",
+      "--resume",
+      "<sid>"
+    ],
+    "exit_code": 0,
+    "error_category": null,
+    "args": [
+      "-p",
+      "--output-format",
+      "json",
+      "--permission-mode",
+      "accept_edits",
+      "--reasoning-effort",
+      "medium",
+      "--cwd",
+      "<cwd>",
+      "--resume",
+      "<sid>"
+    ]
   }
 ]

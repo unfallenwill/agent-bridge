@@ -52,6 +52,7 @@ AUTH_MARKERS = (
     "mcode login",
     "codex login",
     "claude login",
+    "qoder login",
     "401 unauthorized",
     "http 401",
     "status 401",
@@ -83,6 +84,14 @@ class AgentAdapter:
         """Return the agent's final message from its raw stdout."""
         return stdout_text.strip()
 
+    def extract_session_id(self, stdout_text):
+        """Return the id of the session the agent just ran in, or None.
+
+        Never raises: output that cannot be parsed simply means the agent
+        did not report a session id.
+        """
+        return None
+
     def probe_command(self):
         """Return the argv used to list this agent's models."""
         raise NotImplementedError
@@ -97,8 +106,12 @@ class ExecutableAdapter(AgentAdapter):
 
     runnable = True
 
-    def build_command(self, cwd, model, permission, timeout, effort, verify_tools):
-        """Return the argv for one execution of this agent."""
+    def build_command(self, cwd, model, permission, timeout, effort, verify_tools, resume=None):
+        """Return the argv for one execution of this agent.
+
+        `resume` is the id of an earlier session to continue; None starts a
+        fresh session.
+        """
         raise NotImplementedError
 
 
@@ -108,7 +121,7 @@ class McodeAdapter(ExecutableAdapter):
 
     PERMISSION = {"workspace": "smart", "full": "full"}
 
-    def build_command(self, cwd, model, permission, timeout, effort, verify_tools):
+    def build_command(self, cwd, model, permission, timeout, effort, verify_tools, resume=None):
         if permission == "readonly":
             raise UnsupportedPermission(
                 "mcode has no read-only mode; use --permission workspace with a brief "
@@ -122,6 +135,8 @@ class McodeAdapter(ExecutableAdapter):
             "--permission", self.PERMISSION[permission],
             "--prompt-mode", "coding",
         ]
+        if resume:
+            cmd += ["--session", resume]
         if model:
             cmd += ["--model", model]
         if timeout:
@@ -140,6 +155,19 @@ class McodeAdapter(ExecutableAdapter):
             if isinstance(value, str) and value:
                 return value
         return text
+
+    def extract_session_id(self, stdout_text):
+        try:
+            data = json.loads(stdout_text.strip())
+        except (json.JSONDecodeError, AttributeError, TypeError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        for key in ("sessionId", "session_id"):
+            value = data.get(key)
+            if isinstance(value, str) and value:
+                return value
+        return None
 
     def probe_command(self):
         return ["mcode", "provider", "list", "--json"]
@@ -173,7 +201,25 @@ class CodexAdapter(ExecutableAdapter):
         "full": "danger-full-access",
     }
 
-    def build_command(self, cwd, model, permission, timeout, effort, verify_tools):
+    def build_command(self, cwd, model, permission, timeout, effort, verify_tools, resume=None):
+        if resume:
+            # `codex exec resume` takes the thread id as a positional
+            # argument and has no --cd; the sandbox is selected with
+            # -c sandbox_mode=... instead of --sandbox.
+            cmd = [
+                "codex", "exec", "resume", resume,
+                "--json",
+                "--skip-git-repo-check",
+            ]
+            if permission == "full":
+                cmd += ["--dangerously-bypass-approvals-and-sandbox"]
+            else:
+                cmd += ["-c", f"sandbox_mode={self.PERMISSION[permission]}"]
+            if model:
+                cmd += ["--model", model]
+            cmd += ["-c", f"model_reasoning_effort={effort}"]
+            cmd.append("-")
+            return cmd
         cmd = [
             "codex", "exec",
             "--cd", str(cwd),
@@ -204,6 +250,21 @@ class CodexAdapter(ExecutableAdapter):
             if event.get("type") == "item.completed" and item.get("type") == "agent_message":
                 messages.append(item.get("text", ""))
         return "\n".join(messages).strip() or stdout_text.strip()
+
+    def extract_session_id(self, stdout_text):
+        for line in (stdout_text or "").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(event, dict) and event.get("type") == "thread.started":
+                thread_id = event.get("thread_id")
+                if isinstance(thread_id, str) and thread_id:
+                    return thread_id
+        return None
 
     def probe_command(self):
         return ["codex", "debug", "models"]
@@ -236,7 +297,7 @@ class ClaudeAdapter(ExecutableAdapter):
         "Bash(git diff:*),Bash(git status:*),Bash(git ls-files:*)"
     )
 
-    def build_command(self, cwd, model, permission, timeout, effort, verify_tools):
+    def build_command(self, cwd, model, permission, timeout, effort, verify_tools, resume=None):
         cmd = [
             "claude", "-p",
             "--output-format", "json",
@@ -246,6 +307,8 @@ class ClaudeAdapter(ExecutableAdapter):
         if permission == "full":
             cmd.append("--allow-dangerously-skip-permissions")
         cmd += ["--effort", effort]
+        if resume:
+            cmd += ["--resume", resume]
         if model:
             cmd += ["--model", model]
         if verify_tools and permission == "workspace":
@@ -258,6 +321,16 @@ class ClaudeAdapter(ExecutableAdapter):
             return json.loads(stdout_text).get("result", "")
         except json.JSONDecodeError:
             return stdout_text.strip()
+
+    def extract_session_id(self, stdout_text):
+        try:
+            data = json.loads(stdout_text)
+        except (json.JSONDecodeError, TypeError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        value = data.get("session_id")
+        return value if isinstance(value, str) and value else None
 
     def probe_command(self):
         return ["claude", "--help"]
@@ -308,11 +381,52 @@ class PiAdapter(AgentAdapter):
         return models
 
 
-class QoderAdapter(AgentAdapter):
-    """Discovery-only agent: no build_command()."""
+class QoderAdapter(ExecutableAdapter):
+    """qoder CLI: print mode, JSON output, prompt on stdin."""
 
     name = "qoder"
     models_source = "qoder --list-models"
+
+    PERMISSION = {
+        "workspace": "accept_edits",
+        "readonly": "default",
+        "full": "bypass_permissions",
+    }
+
+    def build_command(self, cwd, model, permission, timeout, effort, verify_tools, resume=None):
+        cmd = [
+            "qoder", "-p",
+            "--output-format", "json",
+            "--permission-mode", self.PERMISSION[permission],
+            "--reasoning-effort", effort,
+            "--cwd", str(cwd),
+        ]
+        if model:
+            cmd += ["--model", model]
+        if resume:
+            cmd += ["--resume", resume]
+        return cmd
+
+    def extract_final_message(self, stdout_text):
+        text = stdout_text.strip()
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            return text
+        value = data.get("result") if isinstance(data, dict) else None
+        if isinstance(value, str) and value:
+            return value
+        return text
+
+    def extract_session_id(self, stdout_text):
+        try:
+            data = json.loads(stdout_text)
+        except (json.JSONDecodeError, TypeError):
+            return None
+        if not isinstance(data, dict):
+            return None
+        value = data.get("session_id")
+        return value if isinstance(value, str) and value else None
 
     def probe_command(self):
         return ["qoder", "--list-models"]
@@ -556,7 +670,7 @@ def run_agent(args):
         return fail(
             EXIT_BAD_ARGS,
             "not initialized: no " + " and ".join(missing) + " selected (" + detail + "). "
-            "Run 'agent_bridge.py config set --agent <mcode|codex|claude> --effort <low|medium|high>' "
+            "Run 'agent_bridge.py config set --agent <mcode|codex|claude|qoder> --effort <low|medium|high>' "
             "to persist your choice, or pass --agent / --effort explicitly.",
             "not_initialized",
         )
@@ -584,6 +698,7 @@ def run_agent(args):
             timeout=args.timeout,
             effort=effort,
             verify_tools=not args.no_verify_tools,
+            resume=args.resume,
         )
     except UnsupportedPermission as exc:
         return fail(EXIT_UNSUPPORTED, str(exc), "unsupported")
@@ -600,6 +715,7 @@ def run_agent(args):
         "cwd": str(cwd),
         "brief": str(brief_path),
         "command": cmd,
+        "session_id": None,
     }
 
     if args.dry_run:
@@ -625,6 +741,7 @@ def run_agent(args):
         "duration_seconds": round(time.monotonic() - started, 2),
         "agent_exit_code": proc.returncode,
         "final_message": adapter.extract_final_message(proc.stdout),
+        "session_id": adapter.extract_session_id(proc.stdout),
         "stdout": proc.stdout,
         "stderr": proc.stderr,
     }
@@ -716,15 +833,18 @@ def main(argv=None):
     run_p = sub.add_parser("run", help="run a brief with one execution agent")
     run_p.add_argument("--agent", choices=AGENTS,
                        help="execution agent; defaults to the agent stored in config.json")
-    run_p.usage = ("agent-bridge run [-h] [--agent {mcode,codex,claude}] --brief BRIEF "
+    run_p.usage = ("agent-bridge run [-h] [--agent {mcode,codex,claude,qoder}] --brief BRIEF "
                    "[--cwd CWD] [--model MODEL] [--effort {low,medium,high}] "
-                   "[--permission {workspace,readonly,full}] [--timeout TIMEOUT] [--dry-run] [--no-verify-tools]")
+                   "[--permission {workspace,readonly,full}] [--resume SESSION_ID] "
+                   "[--timeout TIMEOUT] [--dry-run] [--no-verify-tools]")
     run_p.add_argument("--brief", required=True)
     run_p.add_argument("--cwd", default=os.getcwd())
     run_p.add_argument("--model", help="override the model for this run")
     run_p.add_argument("--effort", choices=EFFORT_LEVELS,
                        help="override the effort level stored in config.json")
     run_p.add_argument("--permission", choices=PERMISSIONS, default="workspace")
+    run_p.add_argument("--resume", metavar="SESSION_ID",
+                       help="continue an earlier session of the same agent in the same cwd")
     run_p.add_argument("--timeout", type=int, default=1800, help="seconds before the run is killed")
     run_p.add_argument("--dry-run", action="store_true", help="print the command without executing")
     run_p.add_argument("--no-verify-tools", action="store_true",
