@@ -1,48 +1,48 @@
-# 执行 agent 参数映射
+# Executing-agent argument mappings
 
-脚本 `scripts/agent_bridge.py` 按本文件构造命令行。执行 agent 与 effort 在初始化时固定并存进 `config.json`，`--agent` / `--effort` 只是单次覆盖。
+The `scripts/agent_bridge.py` script constructs command lines according to this document. The executing agent and effort are fixed during initialization and stored in `config.json`; `--agent` and `--effort` are per-invocation overrides.
 
-`references/models.json` 文件保留，但当前不再参与模型选择：脚本不按任何分级挑模型，只在显式传 `--model` 时使用该值，不传就用各 CLI 的默认模型。
+The `references/models.json` file is retained but no longer participates in model selection: the script does not select models by tier. It uses a model only when `--model` is explicitly supplied; otherwise each CLI uses its default model.
 
-已核实版本：mcode 0.7.10 / codex-cli 0.172.0 / claude 2.1.332 / qodercli 1.1.95。
+Verified versions: mcode 0.7.10 / codex-cli 0.172.0 / claude 2.1.332 / qodercli 1.1.95.
 
-## list：发现与模型探测
+## `list`: discovery and model probing
 
-`list` 列出本机安装的 agent CLI，固定顺序 **mcode、codex、claude、pi、qoder、codebuddy**，并为已安装项探测可用模型列表。
+`list` lists locally installed agent CLIs in this fixed order: **mcode, codex, claude, pi, qoder, codebuddy**, and probes available models for installed entries.
 
-| agent | supported | 探测命令 | 解析方式 |
+| agent | supported | Probe command | Parsing method |
 |---|---|---|---|
-| mcode | 是（可 `run`） | `mcode provider list --json` | JSON `providers[].models`，逐个取模型 id；本机为空数组属正常 |
-| codex | 是（可 `run`） | `codex debug models` | JSON `models[].slug`，取 slug 列表 |
-| claude | 是（可 `run`） | `claude --help` | `--model` 选项描述里的别名 `fable` / `opus` / `sonnet` |
-| pi | **否（仅发现）** | `pi --list-models` | 表格，跳过表头，每行前两列拼成 `provider/model` |
-| qoder | 是（可 `run`） | `qoder --list-models` | 跳过首行 `MODEL` 头，其余每行一个模型 |
-| codebuddy | **否（仅发现）** | `codebuddy --help` | `--model` 行里 `Currently supported: (...)` 括号内的逗号分隔列表 |
+| mcode | Yes (`run` supported) | `mcode provider list --json` | JSON `providers[].models`; extract each model id. An empty array on the local machine is normal. |
+| codex | Yes (`run` supported) | `codex debug models` | JSON `models[].slug`; extract the slug list. |
+| claude | Yes (`run` supported) | `claude --help` | Aliases `fable` / `opus` / `sonnet` in the `--model` option description. |
+| pi | **No (discovery only)** | `pi --list-models` | Table; skip the header and combine the first two columns of each row as `provider/model`. |
+| qoder | Yes (`run` supported) | `qoder --list-models` | Skip the initial `MODEL` header; each remaining row contains one model. |
+| codebuddy | **No (discovery only)** | `codebuddy --help` | Comma-separated list inside `Currently supported: (...)` on the `--model` line. |
 
-**pi / codebuddy 只做发现与模型探测，`run` 不支持它们**：`run --agent` 只接受 mcode / codex / claude / qoder。
+**pi and codebuddy support discovery and model probing only; `run` does not support them**: `run --agent` accepts only mcode / codex / claude / qoder.
 
-### 输出字段
+### Output fields
 
-`list` 向 stdout 输出一个 JSON **数组**，恒定退出 0。每项字段：
+`list` writes a JSON **array** to stdout and always exits 0. Each entry contains:
 
-| 字段 | 含义 |
+| Field | Meaning |
 |---|---|
-| `agent` | agent 名 |
-| `installed` | 是否在 PATH 上找到 |
-| `path` | 可执行文件绝对路径；未安装为 `null` |
-| `supported` | 能否被 `run` 执行；mcode / codex / claude / qoder 为 `true`，pi / codebuddy 为 `false` |
-| `models` | 模型 id 数组；未探测、失败或未安装为 `null` |
-| `models_source` | 探测用的命令（未安装项也标注来源） |
-| `models_error` | 探测失败原因；成功为 `null` |
+| `agent` | Agent name |
+| `installed` | Whether the executable was found on PATH |
+| `path` | Absolute executable path; `null` if not installed |
+| `supported` | Whether `run` can execute it; `true` for mcode / codex / claude / qoder, `false` for pi / codebuddy |
+| `models` | Array of model ids; `null` if not probed, probing failed, or not installed |
+| `models_source` | Command used for probing (also recorded for uninstalled entries) |
+| `models_error` | Why probing failed; `null` on success |
 
-### 行为约束
+### Behavioral constraints
 
-- `--no-models`：只做安装检测，**不启动任何子进程**，所有 `models` 为 `null`。
-- 仅对已安装项探测；未安装项 `path` 和 `models` 均为 `null`。
-- 子进程超时 30 秒；Windows 下 `.cmd` / `.bat` 通过 `cmd.exe /d /c <resolved>` 启动，输出按 UTF-8 + `errors="replace"` 解码，并清理 ANSI 控制符。
-- 探测失败、超时、解析失败**不会**让 `list` 失败：该项 `models` 为 `null`，`models_error` 写明原因，其余项照常输出，退出码仍为 0。
+- `--no-models`: perform installation detection only, **starting no subprocesses**; every `models` value is `null`.
+- Probe installed entries only; for uninstalled entries, both `path` and `models` are `null`.
+- Subprocess timeout is 30 seconds. On Windows, `.cmd` / `.bat` files are launched through `cmd.exe /d /c <resolved>`; output is decoded as UTF-8 with `errors="replace"`, and ANSI control sequences are removed.
+- Probe failures, timeouts, and parse failures **do not** make `list` fail: the affected entry has `models` set to `null` and `models_error` explaining why; all other entries are returned normally, and the exit code remains 0.
 
-## 统一接口
+## Unified interface
 
 ```
 agent_bridge.py run [--agent <mcode|codex|claude|qoder>] --brief <file.md> --cwd <dir>
@@ -59,120 +59,120 @@ agent_bridge.py config -h
 agent_bridge.py config set -h
 ```
 
-每条命令都支持 `-h` / `--help`，输出 man 风格的纯文本页面：`SYNOPSIS`（调用形式）、`NAME`（一行说明）、`DESCRIPTION`（行为说明）、`OPTIONS`（全部参数）、`EXAMPLES`（调用示例）、`EXIT STATUS`（退出码）、`SEE ALSO`（相关命令与文档）；顶层页面另有 `COMMANDS` 和 `FILES`。参数语义、取值范围和退出码以 `-h` 的输出为准，本文件只作概览，不重复整份帮助文本。
+Every command supports `-h` / `--help`, producing a man-style plain-text page: `SYNOPSIS` (invocation syntax), `NAME` (one-line description), `DESCRIPTION` (behavior), `OPTIONS` (all arguments), `EXAMPLES` (invocation examples), `EXIT STATUS` (exit codes), and `SEE ALSO` (related commands and documentation); the top-level page also includes `COMMANDS` and `FILES`. The `-h` output is authoritative for argument semantics, valid values, and exit codes; this document is only an overview and does not reproduce the full help text.
 
-- brief 全文通过 **stdin** 传入，命令行末尾用 `-` 占位（qoder 例外：`-p` 直接读 stdin，命令行里没有位置参数）；长任务书不会撞参数长度上限，也不会在 `ps` 里暴露。
-- `--agent` 和 `--effort` 都是**可选**的，缺省时脚本从 `<skill 根目录>/config.json` 读取；两项都取不到时直接报错，不再有兜底默认值。
-- `status` 恒定退出 0，stdout 输出 `{"initialized": bool, "path": str, "config": obj|null, "errors": [str]}`；文件缺失、JSON 损坏、缺字段、取值非法都记为 `initialized=false` 并在 `errors` 里说明原因。
-- `config set` 的两个参数都必填，取值非法退出码 2 且不写文件；成功时先写同目录临时文件再 `os.replace` 原子落盘，输出 `{"ok": true, "path": ..., "config": {...}}`。
-- `--dry-run` 不执行 agent，但**仍会校验** brief、cwd 和 agent 是否已安装。stderr 打印一行可复制的完整命令（末尾带重定向），stdout 打印 JSON（`command` 是数组）。
-- `--resume <session_id>` 是可选的：不给就是新会话，给了就在该会话里继续（见「会话复用」）。
+- The entire brief is supplied through **stdin**. mcode uses `--input -`; codex and claude end with `-`; qoder's `-p` reads stdin directly without a positional argument. Long briefs therefore do not exceed argument-length limits or appear in `ps`.
+- `--agent` and `--effort` are both **optional**; when omitted, the script reads them from `<skill root>/config.json`. If either value is unavailable, the script reports an error; there are no fallback defaults.
+- `status` always exits 0 and writes `{"initialized": bool, "path": str, "config": obj|null, "errors": [str]}` to stdout. A missing file, malformed JSON, missing fields, and invalid values all produce `initialized=false` with an explanation in `errors`.
+- Both `config set` arguments are required. Invalid values exit 2 without writing the file. On success, the script writes a temporary file in the same directory, then atomically commits it with `os.replace`, and outputs `{"ok": true, "path": ..., "config": {...}}`.
+- `--dry-run` does not execute the agent, but **still validates** the brief, cwd, and whether the agent is installed. stderr prints one complete command whose stdin redirection uses the absolute brief path; stdout prints JSON (`command` is an array). Run it from the target `--cwd`: claude has no `--cwd` argument, so its working directory otherwise differs from the real run.
+- `--resume <session_id>` is optional: omit it for a new session or supply it to continue that session (see "Session reuse").
 
-## agent / effort 的解析顺序
+## Agent / effort resolution order
 
-| 取值 | 顺序（先到先得） |
+| Value | Order (first available wins) |
 |---|---|
-| agent | 显式 `--agent` > config.json 的 `agent` > 缺失（报错） |
-| effort | 显式 `--effort` > config.json 的 `effort` > 缺失（报错） |
+| agent | Explicit `--agent` > `agent` in config.json > missing (error) |
+| effort | Explicit `--effort` > `effort` in config.json > missing (error) |
 
-- 没有有效 config 且没给 `--agent` / `--effort` 时，run 退出码 2，`error_category` 为 `not_initialized`，message 提示先执行 `config set`。
-- `--model` 省略时用 CLI 默认模型；显式传 `--model` 才覆盖，脚本不做任何分级选模型。
-- 显式参数齐全时不依赖 config.json：即使配置文件损坏或非法，run 照常执行。
+- Without a valid config and without `--agent` / `--effort`, `run` exits 2 with `error_category` set to `not_initialized`; the message says to run `config set` first.
+- When `--model` is omitted, the CLI's default model is used; only an explicit `--model` overrides it. The script does not select models by tier.
+- Complete explicit arguments do not depend on config.json: `run` proceeds even if the configuration file is malformed or invalid.
 
-## 权限
+## Permissions
 
-| 统一策略 | mcode | codex | claude | qoder |
+| Unified policy | mcode | codex | claude | qoder |
 |---|---|---|---|---|
-| `workspace`（默认） | `--permission smart` | `--sandbox workspace-write` | `--permission-mode acceptEdits` + `--allowedTools <验证白名单>` | `--permission-mode accept_edits` |
-| `readonly` | **不支持**，退出码 5 | `--sandbox read-only` | `--permission-mode plan` | `--permission-mode default`（print 模式下拒绝写文件） |
+| `workspace` (default) | `--permission smart` | `--sandbox workspace-write` | `--permission-mode acceptEdits` + `--allowedTools <verification allowlist>` | `--permission-mode accept_edits` |
+| `readonly` | **Not supported**; exit code 5 | `--sandbox read-only` | `--permission-mode plan` | `--permission-mode default` (file writes denied in print mode) |
 | `full` | `--permission full` | `--dangerously-bypass-approvals-and-sandbox` | `--permission-mode bypassPermissions --allow-dangerously-skip-permissions` | `--permission-mode bypass_permissions` |
 
-`full` 必须显式传入，脚本不会自动推断。
+`full` must be explicitly supplied; the script never infers it.
 
-claude 的 `--allowedTools` 白名单：`Bash(python3:*), Bash(python:*), Bash(pytest:*), Bash(npm:*), Bash(pnpm:*), Bash(npx:*), Bash(yarn:*), Bash(node:*), Bash(go:*), Bash(cargo:*), Bash(make:*), Bash(git diff:*), Bash(git status:*), Bash(git ls-files:*)`。只放行测试/构建/查看类命令，不放行任意 Bash。`--no-verify-tools` 关闭白名单，claude 将只能编辑不能自验。
+The claude `--allowedTools` allowlist is: `Bash(python3:*), Bash(python:*), Bash(pytest:*), Bash(npm:*), Bash(pnpm:*), Bash(npx:*), Bash(yarn:*), Bash(node:*), Bash(go:*), Bash(cargo:*), Bash(make:*), Bash(git diff:*), Bash(git status:*), Bash(git ls-files:*)`. It allows test, build, and inspection commands only, not arbitrary Bash. `--no-verify-tools` disables the allowlist; claude can then edit but cannot verify its own work.
 
-## 每个 agent 的完整命令行
+## Complete command line for each agent
 
 **mcode**
 ```
-mcode exec --cwd <dir> --output-format json --effort <effort> --permission <policy> --prompt-mode coding --timeout <n>s [--model <id>] -
+mcode exec --cwd <dir> --output-format json --effort <effort> --permission <policy> --prompt-mode coding --timeout <n>s [--model <id>] --input -
 ```
-`--prompt-mode coding` 是固定的；`readonly` 不支持。
+`--prompt-mode coding` is fixed; `readonly` is not supported.
 
 **codex**
 ```
 codex exec --cd <dir> --json --skip-git-repo-check [--sandbox <mode> | --dangerously-bypass-approvals-and-sandbox] -c model_reasoning_effort=<effort> [--model <id>] -
 ```
-`--skip-git-repo-check` 允许在非 git 目录运行。effort 通过 `-c` 配置覆盖传入。
+`--skip-git-repo-check` allows execution outside a git directory. Effort is passed as a `-c` configuration override.
 
 **claude**
 ```
-claude -p --output-format json --permission-prompts none --permission-mode <mode> [--allow-dangerously-skip-permissions] --effort <effort> [--model <id>] [--allowedTools <白名单>] -
+claude -p --output-format json --permission-prompts none --permission-mode <mode> [--allow-dangerously-skip-permissions] --effort <effort> [--model <id>] [--allowedTools <allowlist>] -
 ```
-没有 `--cwd` 参数，工作目录由子进程的 cwd 决定；脚本以 `cwd=<dir>` 启动子进程，dry-run 打印的命令行在别的目录下直接复制执行时**不会**切换目录。
+There is no `--cwd` argument; the subprocess cwd determines the working directory. The script starts the subprocess with `cwd=<dir>`; copying and running the dry-run command line from another directory **does not** change directories.
 
 **qoder**
 ```
 qoder -p --output-format json --permission-mode <mode> --reasoning-effort <effort> --cwd <dir> [--model <id>]
 ```
-提示词从 **stdin** 读（`-p` 模式），命令行里没有位置参数，也没有末尾的 `-`；`--cwd` 由脚本直接传给它。三种权限模式都支持，不需要 `UnsupportedPermission`。
+The prompt is read from **stdin** (`-p` mode); there is no positional argument or trailing `-`. The script passes `--cwd` directly. All three permission modes are supported; no `UnsupportedPermission` handling is needed.
 
-## 会话复用（`--resume <session_id>`）
+## Session reuse (`--resume <session_id>`)
 
-四个执行 agent 的 `run` 输出里都有 `session_id`：本次执行所在会话的 id（`--dry-run` 时为 `null`）。把它交给下一次 `run --resume <id>` 就能接着同一个会话说下去。
+The `run` output for all four executing agents contains `session_id`: the id of the session in which the execution ran (`null` for `--dry-run`). Supplying it to the next `run --resume <id>` continues the same session.
 
-| agent | 续接写法 |
+| agent | Resume syntax |
 |---|---|
-| mcode | 在 `--prompt-mode coding` 之后加 `--session <id>` |
-| codex | 改成 `codex exec resume <id> --json --skip-git-repo-check ...`，**不带 `--cd`** |
-| claude | 在 `--effort <effort>` 之后加 `--resume <id>` |
-| qoder | 在命令末尾加 `--resume <id>` |
+| mcode | Add `--session <id>` after `--prompt-mode coding` |
+| codex | Change to `codex exec resume <id> --json --skip-git-repo-check ...`, **without `--cd`** |
+| claude | Add `--resume <id>` after `--effort <effort>` |
+| qoder | Append `--resume <id>` to the command |
 
-要点：
+Key points:
 
-- **只能同一个 agent + 同一个 cwd 复用**：会话 id 绑定在具体 CLI 和工作目录上，换 agent 或换目录就失效。
-- **复用会累积上下文**：轮次越多上下文越长，token 消耗越大，还可能把无关的历史带进来。
-- **默认仍然是新会话**：脚本不做任何隐式续接，每次 `run` 都开新会话；只有显式传 `--resume` 才复用。
-- codex 续接时沙箱用 `-c sandbox_mode=workspace-write` / `-c sandbox_mode=read-only` 表达（不再是 `--sandbox`），`full` 仍用 `--dangerously-bypass-approvals-and-sandbox`。
+- **Reuse only with the same agent + same cwd**: a session id is bound to a particular CLI and working directory; changing either invalidates it.
+- **Reuse accumulates context**: more turns mean longer context, greater token consumption, and potentially irrelevant history.
+- **New sessions remain the default**: the script never resumes implicitly; every `run` starts a new session unless `--resume` is explicitly supplied.
+- When resuming codex, the sandbox is expressed as `-c sandbox_mode=workspace-write` / `-c sandbox_mode=read-only` (rather than `--sandbox`); `full` still uses `--dangerously-bypass-approvals-and-sandbox`.
 
-## 输出
+## Output
 
-脚本向 **stdout 输出一个 JSON 对象**，不写文件。字段：
+The script writes **one JSON object to stdout** and does not write a file. Fields:
 
-| 字段 | 含义 |
+| Field | Meaning |
 |---|---|
-| `exit_code` | 脚本自身的退出码，取值见下表 |
-| `agent_exit_code` | 执行 agent 子进程的原始返回码（成功为 0） |
+| `exit_code` | The script's own exit code; values appear in the table below |
+| `agent_exit_code` | Original return code from the executing-agent subprocess (0 on success) |
 | `error_category` | `null` / `bad_args` / `bad_cwd` / `not_initialized` / `not_installed` / `unsupported` / `auth` / `agent_failed` / `timeout` |
-| `final_message` | 从 agent 输出里提取的最终消息 |
-| `session_id` | 本次执行所在会话的 id；`--dry-run` 或 agent 没报告时为 `null` |
-| `duration_seconds` | 运行耗时 |
-| `stdout` / `stderr` | agent 子进程的原始输出 |
-| `agent` / `permission` / `effort` / `model` / `cwd` / `brief` / `command` | 本次调用的参数回显 |
+| `final_message` | Final message extracted from the agent output |
+| `session_id` | Id of the session in which this execution ran; `null` for `--dry-run` or when the agent does not report one |
+| `duration_seconds` | Elapsed runtime |
+| `stdout` / `stderr` | Raw output from the agent subprocess |
+| `agent` / `permission` / `effort` / `model` / `cwd` / `brief` / `command` | Echo of this invocation's arguments. For `--dry-run`, `brief` is replaced by `stdin_source`, containing the absolute brief path used in the shell redirection. |
 
-`final_message` 的提取方式：claude 取 JSON 的 `result`；qoder 取 JSON 的 `result`（JSON 解析失败则回退为原始 stdout）；codex 从 JSONL 事件流里取 `item.completed / agent_message`；mcode 按 `final_message` / `finalMessage` / `result` / `message` / `text` 顺序取，都没有则回退为原始 stdout。
+`final_message` extraction: claude uses the JSON `result`; qoder uses the JSON `result` (falling back to raw stdout if JSON parsing fails); codex uses `item.completed / agent_message` from the JSONL event stream; mcode tries `final_message` / `finalMessage` / `result` / `message` / `text` / `output` in order, falling back to raw stdout if none exists.
 
-`session_id` 的提取方式：mcode 取 JSON 的 `sessionId`（再退回 `session_id`）；codex 逐行读 JSONL，取 `type == "thread.started"` 事件的 `thread_id`；claude / qoder 取 JSON 的 `session_id`。解析不出来一律为 `null`，永远不抛异常。
+`session_id` extraction: mcode uses the JSON `sessionId` (then falls back to `session_id`); codex reads JSONL line by line and takes `thread_id` from the event with `type == "thread.started"`; claude / qoder use the JSON `session_id`. The result is `null` whenever extraction fails; extraction never raises an exception.
 
-## 错误码
+## Exit codes
 
-| 退出码 | 含义 | 何时出现 |
+| Exit code | Meaning | When it occurs |
 |---|---|---|
-| 0 | 成功 | agent 返回 0 |
-| 2 | 参数错误 | brief 不存在、`--effort` 取值非法、argparse 报错，以及未初始化（`not_initialized`：缺 agent 或缺 effort 且无有效 config.json） |
-| 3 | agent 未安装 | `shutil.which` 找不到 |
-| 4 | 鉴权失败 | agent 非零退出且 stderr 含登录/401 类标记 |
-| 5 | 不支持的参数 | 目前只有 mcode + `readonly` |
-| 6 | 超时 | 超过 `--timeout` |
-| 7 | 执行失败 | agent 非零退出，且不是鉴权 |
-| 8 | 工作目录无效 | `--cwd` 不是目录 |
+| 0 | Success | Agent returns 0 |
+| 2 | Argument error | Brief does not exist, `--effort` is invalid, argparse reports an error, or initialization is incomplete (`not_initialized`: agent or effort is missing and there is no valid config.json) |
+| 3 | Agent not installed | `shutil.which` cannot find it |
+| 4 | Authentication failure | Agent exits nonzero and stderr contains login/401-like markers |
+| 5 | Unsupported arguments | Currently only mcode + `readonly` |
+| 6 | Timeout | Exceeds `--timeout` |
+| 7 | Execution failed | Agent exits nonzero for a reason other than authentication |
+| 8 | Invalid working directory | `--cwd` is not a directory |
 
-agent 返回非零时，脚本自身的退出码是 4 或 7，`agent_exit_code` 里保留 agent 的原始码。
+When the agent returns nonzero, the script's own exit code is 4 or 7, and the agent's original code is preserved in `agent_exit_code`.
 
-## 扩展：新增一个 agent
+## Extension: add an agent
 
-`scripts/agent_bridge.py` 里每个 agent 一个 adapter 类，模块级 `ADAPTERS` 注册表是唯一真源。
-新增可执行 agent：写一个继承 `ExecutableAdapter` 的类，实现 `name` / `models_source` / `build_command(...)` / `extract_final_message(...)` / `probe_command()` / `parse_models(text)`，再登记进 `ADAPTERS`。该 CLI 支持续接会话的话，再实现 `extract_session_id(stdout_text)`（解析不出来返回 `None`，永远不要抛异常），并在 `build_command` 里处理 `resume` 参数。
-只做发现的 agent：继承 `AgentAdapter`，不实现 `build_command`。
-权限映射写在 adapter 自己的 `PERMISSION` 字典里；不支持的权限模式抛 `UnsupportedPermission`，`run` 统一映射成退出码 5 / `unsupported`。
-`AGENTS`（可执行）和 `DISCOVERY_AGENTS`（发现顺序）都从注册表派生，`run` / `list` 主流程不需要再改。
+In `scripts/agent_bridge.py`, each agent has one adapter class; the module-level `ADAPTERS` registry is the single source of truth.
+To add an executable agent, write a class that inherits `ExecutableAdapter`, implement `name` / `models_source` / `build_command(...)` / `extract_final_message(...)` / `probe_command()` / `parse_models(text)`, and register it in `ADAPTERS`. If the CLI supports session resumption, also implement `extract_session_id(stdout_text)` (return `None` if extraction fails; never raise an exception) and handle the `resume` argument in `build_command`.
+For a discovery-only agent, inherit `AgentAdapter` without implementing `build_command`.
+Define permission mappings in the adapter's own `PERMISSION` dictionary; raise `UnsupportedPermission` for unsupported permission modes, and `run` maps this consistently to exit code 5 / `unsupported`.
+Both `AGENTS` (executable) and `DISCOVERY_AGENTS` (discovery order) derive from the registry; the `run` / `list` main flows require no further changes.

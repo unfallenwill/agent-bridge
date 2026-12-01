@@ -610,7 +610,7 @@ def emit(payload, code, dry_run=False):
     if dry_run:
         shown = {**payload, "stdin_source": payload["brief"]}
         shown.pop("brief", None)
-        print(" ".join(shlex.quote(t) for t in shown["command"]) + f" < {shlex.quote(Path(payload['brief']).name)}", file=sys.stderr)
+        print(" ".join(shlex.quote(t) for t in shown["command"]) + f" < {shlex.quote(payload['brief'])}", file=sys.stderr)
         print(dump_json(shown))
     else:
         print(dump_json(payload))

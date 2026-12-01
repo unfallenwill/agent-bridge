@@ -1,4 +1,4 @@
 interface:
   display_name: "AgentBridge"
-  short_description: "按认知复杂度分流：自己做或委派给低成本执行 agent"
+  short_description: "Implement directly or delegate coding to low-cost agents"
   default_prompt: "Use $agent-bridge to route this coding task: judge its complexity, write a brief if delegating, run the execution agent, and review the result."

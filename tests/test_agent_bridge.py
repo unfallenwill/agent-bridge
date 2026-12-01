@@ -9,6 +9,7 @@ list/status output) is pinned here.
 import importlib.util
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -114,6 +115,22 @@ class GoldenDryRunTest(unittest.TestCase):
                     # a dry run never opens a session, but the key is always there
                     self.assertIn("session_id", payload)
                     self.assertIsNone(payload["session_id"])
+
+
+class EmitTest(unittest.TestCase):
+    def test_dry_run_redirect_uses_absolute_brief_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            brief = Path(tmp) / "brief with spaces.md"
+            brief.write_text("do the thing\n", encoding="utf-8")
+            code, out, err = run_cli([
+                "run", "--agent", "mcode", "--effort", "medium",
+                "--brief", str(brief), "--cwd", tmp, "--dry-run",
+            ])
+            self.assertEqual(code, 0, err)
+            payload = json.loads(out)
+            self.assertEqual(payload["stdin_source"], str(brief.resolve()))
+            self.assertNotIn("brief", payload)
+            self.assertTrue(err.endswith(f" < {shlex.quote(str(brief.resolve()))}\n"), err)
 
 
 class ExtractFinalMessageTest(unittest.TestCase):

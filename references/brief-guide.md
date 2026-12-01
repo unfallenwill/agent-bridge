@@ -1,83 +1,83 @@
-# 执行任务书撰写指南
+# Execution brief writing guide
 
-决策方写任务书，执行方只凭任务书工作。执行方看不到这段对话，任务书里没写的东西，要么变成一个来回追问，要么变成一次错误猜测。
+The decision-making agent writes the brief; the executing agent works solely from it. The executing agent cannot see this conversation. Anything omitted from the brief becomes either a follow-up question or an incorrect guess.
 
-## 动笔前先确定
+## Determine before writing
 
-1. **执行方是谁**：哪种 agent、哪个档位，它能访问哪些目录和工具。
-2. **什么算完成**：一个可观察的产物或状态，能被第三方检查。
-3. **范围内 / 范围外**：明确排除那些"顺手也会改"的邻近改动。
-4. **权限边界**：可以运行什么、不可以运行什么；不可逆或影响范围大的操作必须留给人确认。
-5. **硬性要求与偏好**：硬性要求写进验收标准，偏好写在约束里并标明"可取舍"。
-6. **容器**：任务书会以 brief 文件传给封装脚本，格式固定为 Markdown。
+1. **Who the executor is**: which agent and effort, and which directories and tools it can access.
+2. **What counts as done**: an observable artifact or state that a third party can inspect.
+3. **In scope / out of scope**: explicitly exclude adjacent changes that might seem convenient to include.
+4. **Permission boundaries**: what may and may not run; irreversible or high-impact operations must be left for human confirmation.
+5. **Hard requirements versus preferences**: put hard requirements in the acceptance criteria; put preferences under constraints and label them "negotiable".
+6. **Container**: the brief is passed to the wrapper script as a brief file in Markdown format.
 
-只在答案会实质改变任务书时才提问，一次最多三个；其余按保守假设直接写，并在末尾列出假设。
+Ask questions only when the answers would materially change the brief, and ask at most three at a time. Otherwise make conservative assumptions, write the brief directly, and list the assumptions at the end.
 
-## 结构
+## Structure
 
-按"结果 → 工作 → 边界 → 格式"排序。任务能一行写清就只写一行，篇幅跟随不确定性，不跟随重要性。
+Order the brief as "outcome → work → boundaries → format". If the task can be stated clearly in one line, use one line. Length should track uncertainty, not importance.
 
 ```markdown
-# 任务：<短标题>
+# Task: <short title>
 
-## 目标
-<一兩句话：完成后什么必须成立。写结果，不写活动。>
+## Goal
+<One or two sentences: what must be true when this is complete. Describe the outcome, not the activity.>
 
-## 背景
-<执行方无法从代码推断的信息：为什么现在做、用户原话、从哪里开始读、相关进行中的工作。>
+## Background
+<Information the executor cannot infer from the code: why now, the user's exact request, where to start reading, and related work in progress.>
 
-## 范围
-- 范围内：<涉及的文件、行为、平台>
-- 范围外：<看起来顺手但属于另一任务的改动>
+## Scope
+- In scope: <files, behaviors, platforms involved>
+- Out of scope: <changes that may look convenient but belong to another task>
 
-## 约束
-<只写执行方不知道就可能违反的规则：必须保持的接口、性能预算、不能碰的文件。仓库已声明的规范不重复。>
+## Constraints
+<Only rules the executor could violate without being told: interfaces to preserve, performance budgets, files not to touch. Do not repeat conventions already declared by the repository.>
 
-## 验收标准
-1. <一条可用命令或读 diff 检查的陈述。>
-2. <包含失败路径。>
+## Acceptance criteria
+1. <A statement checkable by a command or by reading the diff.>
+2. <Include failure paths.>
 
-## 验证
-- `<命令>` — <通过时是什么样>
-- <只能靠阅读检查的内容，以及看哪里>
+## Verification
+- `<command>` — <what success looks like>
+- <What can only be checked by reading, and where to look>
 
-## 决策
-<在任务书范围内的事自行决定，并在报告中列出。遇到会改变范围、公共接口、数据格式或依赖的问题，停下来提问。>
+## Decisions
+<Decide matters within the brief's scope yourself and list them in the report. Stop and ask about anything that would change the scope, public interfaces, data formats, or dependencies.>
 
-## 报告
-<做了什么、改了哪些文件、如何验证、做了哪些决策和假设、未决问题。不要 commit 或 push。>
+## Report
+<What changed, which files changed, how it was verified, decisions and assumptions made, and open questions. Do not commit or push.>
 ```
 
-## 让成功可观察
+## Make success observable
 
-每条验收标准要能被非作者检查：命名一个行为、一个产物属性或一个阈值。
+Every acceptance criterion must be checkable by someone other than its author: name a behavior, an artifact property, or a threshold.
 
-- 模糊："正确处理错误。"
-- 可观察："未知订单 ID 返回 404，错误体与其他接口一致；缺少幂等键返回 400。"
+- Vague: "Handle errors correctly."
+- Observable: "An unknown order ID returns 404 with an error body consistent with the other endpoints; a missing idempotency key returns 400."
 
-- 模糊："函数应当健壮。"
-- 可观察："`clamp(5, 0, 3) == 3`、`clamp(-1, 0, 3) == 0`、`clamp(2, 0, 3) == 2`；`low > high` 时抛出 `ValueError`。"
+- Vague: "The function should be robust."
+- Observable: "`clamp(5, 0, 3) == 3`, `clamp(-1, 0, 3) == 0`, and `clamp(2, 0, 3) == 2`; raise `ValueError` when `low > high`."
 
-- 模糊："测试通过。"
-- 可观察："`python3 -m pytest tests/test_clamp.py -q` 退出码 0，输出含 `3 passed`。"
+- Vague: "Tests pass."
+- Observable: "`python3 -m pytest tests/test_clamp.py -q` exits 0 and its output contains `3 passed`."
 
-## 交付前自检
+## Pre-delivery self-check
 
-以执行方身份、只用任务书里的信息读一遍：
+Read the brief once as the executing agent, using only the information in the brief:
 
-- 能不能不提问就开始？不能，缺的输入就写进任务书。
-- 每条标准是否都能被非作者检查？
-- 有没有未定义的术语、缩写、文件引用？
-- 执行方有没有可能做出任务书没排除的合理行为？
-- 任务书是否要求了权限之外的操作？
+- Can you start without asking questions? If not, add the missing inputs to the brief.
+- Can every criterion be checked by someone other than its author?
+- Are any terms, abbreviations, or file references undefined?
+- Could the executor reasonably do something the brief did not exclude?
+- Does the brief require operations outside the granted permissions?
 
-## 按档位裁剪
+## Tailor to the tier
 
-| 档位 | 任务书重点 | 典型长度 |
+| Tier | Brief emphasis | Typical length |
 |---|---|---|
-| L1 | 目标 + 范围内文件 + 验收标准 + 验证命令 | 10–30 行 |
-| L2 | 完整模板，重点写背景、范围外、约束和决策边界；每个子任务一份独立任务书 | 每份不超过 80 行 |
+| L1 | Goal + in-scope files + acceptance criteria + verification commands | 10–30 lines |
+| L2 | Full template, emphasizing background, out of scope, constraints, and decision boundaries; an independent brief for each subtask | No more than 80 lines per brief |
 
-L2 任务拆分时，每个子任务须有独立的定义完成方式和独立的失败方式。有依赖的步骤放在同一份任务书内，交给同一个执行 agent；只有相互独立、改不同文件的子任务才拆开并行。
+When splitting an L2 task, each subtask must have its own definition of done and its own failure modes. Put dependent steps in the same brief and assign them to the same executing agent; split and parallelize only independent subtasks that modify different files.
 
-单份任务书超过 80 行才能让执行方不提问，说明还没想清楚，先自己探索（见 `routing.md` 的成本规则）。
+If a single brief must exceed 80 lines for the executing agent to proceed without questions, the task is not yet sufficiently understood; explore it yourself first (see the cost rules in `routing.md`).

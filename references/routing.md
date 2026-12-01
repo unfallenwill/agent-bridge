@@ -1,83 +1,83 @@
-# 路由规则
+# Routing rules
 
-## 判定顺序
+## Decision order
 
-先排除，再定档。顺序不可颠倒：
+Exclude cases first, then assign a tier. Do not change this order:
 
-1. **不可委派** → 自己做。
-2. **成本不划算** → 自己做。
-3. 自上而下检查：先看 L2 判据，再看 L1，都不命中则为 L0。**第一个命中的档位就是结果**，不再往下看。
+1. **Not delegable** → do it yourself.
+2. **Delegation is not cost-effective** → do it yourself.
+3. Check from the top down: evaluate L2 criteria first, then L1; if neither applies, use L0. **The first matching tier is the result**; do not continue downward.
 
-判据冲突时以更高档为准；判不清时按低档处理，先自己做一部分，发现自己做不完再升档。
+When criteria conflict, use the higher tier. When uncertain, use the lower tier: do part of the work yourself, then escalate if you cannot finish it.
 
-## 不可委派
+## Not delegable
 
-出现任一条即自己做：
+Do it yourself if any of these conditions applies:
 
-- 任务的核心是**决策本身**：架构选型、需求澄清、优先级判断、对他人工作的评审。
-- 探索成本高于执行成本：必须先读遍代码库才能描述清楚要做什么。
-- 失败不可逆或影响范围大：删除数据、改动生产配置、修改认证或支付路径、涉及密钥。
-- 执行方没有相应工具或权限，而补齐权限需要改动全局配置。
+- The core of the task is **the decision itself**: architectural selection, requirements clarification, prioritization, or reviewing someone else's work.
+- Exploration costs more than execution: you must read much of the codebase before you can describe what to do.
+- Failure is irreversible or has a broad impact: deleting data, changing production configuration, modifying authentication or payment paths, or handling secrets.
+- The executing agent lacks the necessary tools or permissions, and granting them would require changing global configuration.
 
-## 成本规则
+## Cost rules
 
-委派要额外付出写任务书、审查结果、可能的返工这三项成本。执行方再便宜，省下的也只是执行那一部分。
+Delegation adds three costs: writing the brief, reviewing the result, and possible rework. However inexpensive the executing agent is, only the execution portion can be saved.
 
-| 情形 | 判断 |
+| Situation | Decision |
 |---|---|
-| 自己做需要 3 次以上工具调用才能完成，且能一次写清 | 委派划算 |
-| 自己做 1–2 次编辑即可完成 | 自己做，写任务书比直接改还贵 |
-| 任务书需要超过 80 行才能让执行方不提问 | 说明还没想清楚，先自己探索 |
-| 审查需要重读执行方改动的每一行才能确认 | 节省被抵消，自己做或缩小范围 |
-| 同一任务已经返工两次 | 停止委派，接手剩余部分 |
+| Doing it yourself requires at least 3 tool calls, and the task can be specified clearly in one brief | Delegation is cost-effective |
+| Doing it yourself requires only 1–2 edits | Do it yourself; writing the brief costs more than making the change |
+| The brief must exceed 80 lines for the executing agent to proceed without questions | The task is not yet sufficiently understood; explore it yourself first |
+| Reviewing requires rereading every line changed by the executing agent | The savings are offset; do it yourself or narrow the scope |
+| The same task has already required two rounds of rework | Stop delegating and take over the remainder |
 
-## 复杂度分档
+## Complexity tiers
 
-满足任一高档判据即归入该档；判据全部不满足时降一档。
+If any criterion for a higher tier applies, use that tier; otherwise drop to the next lower tier.
 
-### L0 — 直接做
+### L0 — Do it directly
 
-- 预计自己 1–2 次编辑即可完成，**且**不需要跑测试以外的验证。
-- 改动位置已明确，不需要先读代码才能描述。
-- 不改变任何现有调用的行为（给函数加一个带默认值的关键字参数算 L0，改签名或改返回值类型不算）。
+- You expect to finish in 1–2 edits, **and** no verification beyond running tests is needed.
+- The change location is known; you do not need to read code before describing it.
+- No existing caller's behavior changes (adding a keyword argument with a default value is L0; changing a signature or return type is not).
 
-**算力分配**：当前 agent 自己执行，不调用执行 agent。
+**Resource allocation**: the current agent performs the work itself without invoking an executing agent.
 
-### L1 — 委派单步任务
+### L1 — Delegate a single-step task
 
-- 自己做需要 3 次以上编辑或命令，但改动集中在一个模块或少数文件，能一次写清要做什么。
-- 验收标准可以写成命令（测试、lint、构建）或明确的 diff 检查。
-- 执行方不需要做设计决策；需要决定的只有命名、局部实现方式。
-- 返工风险低：做错了容易发现，改回来成本小。
-- **先检查 L2**：一旦命中 L2 的任一判据，就不再看 L1。
+- Doing it yourself requires at least 3 edits or commands, but the change is confined to one module or a few files and can be specified clearly in one brief.
+- Acceptance criteria can be expressed as commands (tests, lint, build) or explicit diff checks.
+- The executing agent need not make design decisions; only naming and local implementation details remain to be decided.
+- Rework risk is low: mistakes are easy to detect and inexpensive to revert.
+- **Check L2 first**: if any L2 criterion applies, do not use L1.
 
-**算力分配**：一个执行 agent，低推理档位，单任务，不并行。
+**Resource allocation**: one executing agent, one task, no parallelism. Use the configured effort unless explicitly overridden.
 
-### L2 — 委派多步任务
+### L2 — Delegate a multi-step task
 
-- 跨模块或跨包，能拆成 2 个以上子任务。
-- 需要执行方在一定范围内做实现决策（数据结构、模块划分）。
-- 改变现有接口（签名、返回值类型、配置格式）或涉及数据迁移。
-- 单个执行方上下文不足以装下全部改动。
+- The task crosses modules or packages and can be split into at least 2 subtasks.
+- The executing agent must make implementation decisions within defined bounds (data structures, module decomposition).
+- Existing interfaces change (signatures, return types, configuration formats) or data migration is involved.
+- One executing agent's context cannot hold the entire change.
 
-**算力分配**：每个子任务一个执行 agent，中推理档位。拆分和顺序由决策方决定，不下放。
+**Resource allocation**: one executing agent per subtask. Use the configured effort unless explicitly overridden. The decision-making agent determines the split and order; do not delegate these decisions.
 
-**子任务划分规则**：
-- 有依赖的步骤放进同一份任务书，交给同一个执行 agent；不要让一个 agent 的产物是另一个 agent 的输入。
-- 相互独立的子任务各写一份任务书，可以并行：决策方在 shell 里用 `&` 同时起多个 `run`，各自重定向到不同的输出文件，`wait` 后逐个读结果。脚本本身不提供并行，也不限制并发数。
-- 并行任务必须改不同的文件；会在同一文件上冲突的子任务要串行。
+**Subtask decomposition rules**:
+- Put dependent steps in the same brief and give them to the same executing agent; do not make one agent's output another agent's input.
+- Write an independent brief for each independent subtask; these can run in parallel. The decision-making agent can start multiple `run` commands in the shell with `&`, redirect each to a different output file, then `wait` and read each result. The script itself neither provides parallelism nor limits concurrency.
+- Parallel tasks must modify different files; serialize subtasks that would conflict on the same file.
 
-## 三个走读样例
+## Three worked examples
 
-| 任务 | 命中判据 | 档位 |
+| Task | Matching criteria | Tier |
 |---|---|---|
-| 把 `retry_count` 的默认值从 3 改成 5 | 位置明确、一次编辑、无接口影响 | L0 |
-| 给现有 `parse_args` 加一个 `--verbose` 开关，补一条测试，顺带更新调用它的 3 处地方 | 超过 2 次编辑、单模块、验收可写成命令 | L1 |
-| 把配置加载从同步改为异步，涉及 4 个调用点和 2 个测试夹具 | 跨模块、需拆子任务、需做实现决策 | L2 |
+| Change the default `retry_count` from 3 to 5 | Known location, one edit, no interface impact | L0 |
+| Add a `--verbose` flag to the existing `parse_args`, add one test, and update its 3 call sites | More than 2 edits, one module, acceptance expressible as a command | L1 |
+| Change configuration loading from synchronous to asynchronous, affecting 4 call sites and 2 test fixtures | Cross-module, requires subtasks and implementation decisions | L2 |
 
-## 分档之外
+## Beyond tier assignment
 
-- 档位在写任务书前确定，执行过程中不升档；需要升档时停下，回到决策方重新评估。
-- 用户明确指定执行 agent 时，遵从用户指定，档位仍按本规则判定。
-- 用户明确说"你自己做"时，不委派。
-- 加一个带默认值的关键字参数、不改变现有调用，是 L0；只有改签名、改返回类型、改配置格式才算接口变更。
+- Assign the tier before writing the brief; do not escalate during execution. If escalation is needed, stop and return to the decision-making agent for reassessment.
+- Honor an executing agent explicitly chosen by the user; still determine the tier using these rules.
+- Do not delegate when the user explicitly says "do it yourself".
+- Adding a keyword argument with a default without changing existing calls is L0; only changing a signature, return type, or configuration format counts as an interface change.
