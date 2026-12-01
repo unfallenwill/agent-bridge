@@ -6,23 +6,56 @@ description: >-
 
 # AgentBridge
 
-把决策和执行分开：当前 agent 负责理解需求、判定复杂度、写任务书、审查结果；执行 agent 只凭任务书干活。目标是降低总 token 成本，同时保持交付质量。
+把决策和执行分开：当前 agent 负责理解需求、判断是否值得委派、写任务书、审查结果；执行 agent 只凭任务书干活。目标是降低总 token 成本，同时保持交付质量。
+
+执行 agent 和 effort 在初始化时一次性选定并落盘到 `config.json`，之后默认固定不变；`--agent` / `--effort` 只是单次调用的显式覆盖。
 
 脚本位于本 skill 目录下 `scripts/agent_bridge.py`。下文用 `$AB` 代指其绝对路径；skill 加载时 cwd 是用户项目目录，不要用相对路径调用。
 
-## 流程
+## 初始化（偏好落盘）
 
-第一次使用先确认执行 agent 可用：`python3 $AB list`。然后：
-
-1. **判定档位**：按 `references/routing.md` 的顺序——先排除不可委派，再算成本，再从 L2 到 L0 取第一个命中的档位，全不命中为 L0。
-2. **L0 直接做**：自己编辑、自己验证，不再往下走。
-3. **写任务书**：按 `references/brief-guide.md` 写。L2 先拆成子任务，每份子任务一份独立任务书。
-4. **委派执行**：
+1. 每次触发本 skill 的第一步都运行 `$AB status`，由脚本判定是否已初始化。**这一步由决策方（当前 agent）自己完成，不得下放给执行 agent**——执行 agent 没有 AskUserQuestion 工具，也无法替用户做偏好选择。
 
    ```bash
-   python3 $AB run --agent <mcode|codex|claude> --tier <L1|L2> \
-     --brief <brief.md> --cwd <工作目录>
+   python3 $AB status
    ```
+
+   stdout 是 JSON：`{"initialized": bool, "path": str, "config": obj|null, "errors": [str]}`，退出码恒为 0。
+
+   - `initialized=true`：`<skill 根目录>/config.json`（skill 根目录 = 含本文件的目录）存在且取值合法，直接进入「流程」。
+   - `initialized=false`：文件缺失、JSON 损坏、缺字段或取值非法，`errors` 里说明了原因。
+2. `initialized=false` 时，用 **AskUserQuestion 工具一次性提出两个问题**（不要分多轮问）：
+   - **执行 agent**：
+     - `mcode`：没有只读模式，`workspace` 下使用 smart 权限，适合常规编码任务。
+     - `codex`：支持 read-only / workspace-write 沙箱，适合需要隔离或只读审查的任务。
+     - `claude`：`workspace` 下默认放行常见测试/构建命令，可自行验证，适合需要跑验证的任务。
+   - **默认 effort**：`low`（省 token、适合机械任务）/ `medium`（默认，复杂改动）/ `high`（高风险或难题）。
+   每个选项都要写明描述与适用场景。
+   若当前环境没有 AskUserQuestion 工具，改用普通对话提问（同样一次问完两个问题），答案照常持久化。
+3. 用脚本把答案写入配置（不要手写文件，脚本负责取值校验和原子落盘）：
+
+   ```bash
+   python3 $AB config set --agent <mcode|codex|claude> --effort <low|medium|high>
+   ```
+
+   两个参数都必填，合法取值：`agent` ∈ mcode|codex|claude；`effort` ∈ low|medium|high。成功输出 `{"ok": true, "path": ..., "config": {...}}`，退出码 0；取值非法退出码 2 且不写文件。该文件属于个人设置，已被 `.gitignore` 忽略，不要提交。
+4. 告知用户配置路径（`status` 输出里的 `path`），并说明改法：重新 `config set` 覆盖，或删掉该文件让下次触发时重新询问。
+
+
+## 流程
+
+第一次使用先确认执行 agent 可用：`python3 $AB list --no-models`（只做安装检测，快）。需要看各 agent 的可用模型列表时再跑 `python3 $AB list`（会依次调用各 CLI 探测，较慢）。然后：
+
+1. **判断是否委派**：按 `references/routing.md` 的顺序判断当前任务的成本与风险是否值得委派，必要时按该文件拆分任务。
+2. **不值得委派就自己做**：自己编辑、自己验证，不再往下走。
+3. **写任务书**：按 `references/brief-guide.md` 写。复杂任务先拆成子任务，每份子任务一份独立任务书。
+4. **委派执行**：agent 和 effort 由脚本自己解析，**不要手动读 config.json，也不要在命令里传 `--agent` / `--effort`**：
+
+   ```bash
+   python3 $AB run --brief <brief.md> --cwd <工作目录>
+   ```
+
+   effort 默认来自初始化时写入的 `config.json`，平时不用传参数；需要临时换 agent / effort 时才加 `--agent` / `--effort`，显式参数优先于 config.json。解析顺序：agent 是显式 `--agent` > config.json > 缺失即报错；effort 是显式 `--effort` > config.json > 缺失即报错。缺 agent 或缺 effort 且没有有效配置时脚本退出码 2、`error_category=not_initialized`，按「初始化」处理。
 
    第一次用某个 agent 或改过参数映射时，先加 `--dry-run` 看生成的命令行（stderr 那行可直接复制执行）。各 CLI 的参数差异全部封装在脚本里，映射表见 `references/agents.md`。
 5. **审查结果**：读脚本 stdout JSON 里的 `final_message` 和 `exit_code`（后者是脚本自身的退出码，取值见 `references/agents.md` 的错误码表；执行 agent 的原始返回码在 `agent_exit_code`）。对照任务书的验收标准逐条检查，并**自己跑一遍**任务书里的验证命令，不要只信执行方的自述。
@@ -35,10 +68,16 @@ description: >-
 - `mcode` 没有只读模式，`--permission readonly` 会直接报错（退出码 5）。
 - 执行 agent 不 commit、不 push；任务书里要写明。
 - 拆分方式、子任务顺序、验收标准由决策方决定，不下放给执行方。
-- 用户指定了执行 agent 时遵从用户，档位仍按 routing 规则判定。
+- 用户指定了执行 agent 时遵从用户，是否委派仍按 routing 规则判断。
 
 ## 参考
 
-- `references/routing.md` — 不可委派的情形、成本规则、L0/L1/L2 判据、走读样例。
+- `references/routing.md` — 不可委派的情形、成本规则、委派判据、走读样例。
 - `references/brief-guide.md` — 任务书模板、可观察验收标准的写法、交付前自检。
-- `references/agents.md` — 三种 CLI 的参数映射、权限对应、输出格式、错误码。
+- `references/agents.md` — 三种 CLI 的参数映射、权限对应、输出格式、错误码，以及 `list` 的发现与模型探测说明。
+
+## list 的发现范围
+
+`list` 列出本机安装的 agent CLI：**mcode、codex、claude、pi、qoder、codebuddy**（固定顺序）。前三个是本 skill 的执行 agent（`run --agent` 只接受这三个）；**pi、qoder、codebuddy 仅做发现与模型探测，`run` 不支持它们**，它们在输出里 `supported` 为 `false`。
+
+每项字段：`agent`、`installed`、`path`、`supported`、`models`、`models_source`、`models_error`。`--no-models` 时只做安装检测（不启动任何子进程），所有 `models` 为 `null`；默认会为已安装项探测模型，探测失败或超时时 `models` 为 `null`、`models_error` 给出原因，`list` 始终退出 0。

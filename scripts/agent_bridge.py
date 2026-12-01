@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
 """Unified runner that drives mcode / codex / claude CLIs with one interface.
 
-Parameter mappings live in references/agents.md; model names live in
-references/models.json. This script only looks them up.
+Parameter mappings live in references/agents.md. The agent and the effort
+level are fixed at initialization time in config.json; --agent / --effort are
+explicit overrides for a single run.
 """
 
 import argparse
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
-MODELS_FILE = SKILL_DIR / "references" / "models.json"
+CONFIG_FILE = SKILL_DIR / "config.json"
 
 EXIT_OK = 0
 EXIT_BAD_ARGS = 2
@@ -28,10 +31,16 @@ EXIT_AGENT_FAILED = 7
 EXIT_BAD_CWD = 8
 
 AGENTS = ("mcode", "codex", "claude")
-TIERS = ("L1", "L2")
 PERMISSIONS = ("workspace", "readonly", "full")
 
-TIER_EFFORT = {"L1": "low", "L2": "medium"}
+# Agents the `list` subcommand discovers. Only the first three can be
+# executed by `run` (see AGENTS above); the rest are discovery-only.
+DISCOVERY_AGENTS = ("mcode", "codex", "claude", "pi", "qoder", "codebuddy")
+RUNNABLE_AGENTS = AGENTS
+
+PROBE_TIMEOUT = 30
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
 EFFORT_LEVELS = ("low", "medium", "high")
 
 MCODE_PERMISSION = {"workspace": "smart", "full": "full"}
@@ -55,21 +64,96 @@ AUTH_MARKERS = (
 )
 
 
-def load_models():
-    if MODELS_FILE.exists():
-        return json.loads(MODELS_FILE.read_text(encoding="utf-8"))
-    return {}
+def config_path_str():
+    return str(CONFIG_FILE)
 
 
-def resolve_model(agent, tier, override):
-    if override:
-        return override
-    return load_models().get(agent, {}).get(tier)
+def read_config():
+    """Read and validate config.json.
+
+    Returns (data, errors). data is the parsed object when the file holds
+    readable JSON, otherwise None. errors explains why the config is not
+    usable (empty list means the config is fully valid).
+    """
+    if not CONFIG_FILE.is_file():
+        return None, ["config file not found: " + config_path_str()]
+    try:
+        raw = CONFIG_FILE.read_text(encoding="utf-8")
+    except OSError as exc:
+        return None, ["cannot read config file: " + str(exc)]
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        return None, ["invalid JSON in config file: " + str(exc)]
+    if not isinstance(data, dict):
+        return None, ["config file must contain a JSON object"]
+    errors = []
+    for field in ("agent", "effort"):
+        if field not in data:
+            errors.append("missing field '" + field + "' in config file")
+    if "agent" in data and data["agent"] not in AGENTS:
+        errors.append("invalid agent value " + repr(data["agent"]) + "; expected one of " + ", ".join(AGENTS))
+    if "effort" in data and data["effort"] not in EFFORT_LEVELS:
+        errors.append("invalid effort value " + repr(data["effort"]) + "; expected one of " + ", ".join(EFFORT_LEVELS))
+    return data, errors
 
 
-def build_command(agent, tier, cwd, model, permission, timeout, effort_override, verify_tools):
-    effort = effort_override or TIER_EFFORT[tier]
+def config_value(data, field):
+    """Return one validated field from config data, or None."""
+    if not isinstance(data, dict):
+        return None
+    value = data.get(field)
+    allowed = AGENTS if field == "agent" else EFFORT_LEVELS
+    if isinstance(value, str) and value in allowed:
+        return value
+    return None
 
+
+def write_config(agent, effort):
+    """Atomically write config.json: temp file in the same dir + os.replace."""
+    payload = {"agent": agent, "effort": effort}
+    text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="\n",
+            dir=str(CONFIG_FILE.parent), prefix=".config.", suffix=".tmp", delete=False,
+        ) as handle:
+            tmp_path = handle.name
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_path, CONFIG_FILE)
+        tmp_path = None
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            os.remove(tmp_path)
+    return payload
+
+
+def status_command(_args):
+    data, errors = read_config()
+    initialized = (not errors) and data is not None
+    print(dump_json({
+        "initialized": initialized,
+        "path": config_path_str(),
+        "config": data if initialized else None,
+        "errors": errors,
+    }))
+    return EXIT_OK
+
+
+def config_set_command(args):
+    if args.agent not in AGENTS:
+        return fail(EXIT_BAD_ARGS, "--agent must be one of " + ", ".join(AGENTS), "bad_args")
+    if args.effort not in EFFORT_LEVELS:
+        return fail(EXIT_BAD_ARGS, "--effort must be one of " + ", ".join(EFFORT_LEVELS), "bad_args")
+    payload = write_config(args.agent, args.effort)
+    print(dump_json({"ok": True, "path": config_path_str(), "config": payload}))
+    return EXIT_OK
+
+
+def build_command(agent, cwd, model, permission, timeout, effort, verify_tools):
     if agent == "mcode":
         if permission == "readonly":
             raise ValueError("mcode has no read-only mode; use --permission workspace with a brief that forbids edits, or pick another agent")
@@ -194,6 +278,24 @@ def fail(code, message, category):
 
 
 def run_agent(args):
+    config_data, config_errors = read_config()
+    agent = args.agent or config_value(config_data, "agent")
+    effort = args.effort or config_value(config_data, "effort")
+    if not agent or not effort:
+        missing = []
+        if not agent:
+            missing.append("agent")
+        if not effort:
+            missing.append("effort")
+        detail = config_errors[0] if config_errors else ("missing " + " and ".join(missing) + " in config")
+        return fail(
+            EXIT_BAD_ARGS,
+            "not initialized: no " + " and ".join(missing) + " selected (" + detail + "). "
+            "Run 'agent_bridge.py config set --agent <mcode|codex|claude> --effort <low|medium|high>' "
+            "to persist your choice, or pass --agent / --effort explicitly.",
+            "not_initialized",
+        )
+
     brief_path = Path(args.brief).resolve()
     if not brief_path.is_file():
         return fail(EXIT_BAD_ARGS, f"brief not found: {brief_path}", "bad_args")
@@ -201,19 +303,18 @@ def run_agent(args):
     cwd = Path(args.cwd).resolve()
     if not cwd.is_dir():
         return fail(EXIT_BAD_CWD, f"cwd is not a directory: {cwd}", "bad_cwd")
-    if not shutil.which(args.agent):
-        return fail(EXIT_NOT_INSTALLED, f"agent '{args.agent}' is not installed or not on PATH", "not_installed")
+    if not shutil.which(agent):
+        return fail(EXIT_NOT_INSTALLED, f"agent '{agent}' is not installed or not on PATH", "not_installed")
 
-    model = resolve_model(args.agent, args.tier, args.model)
+    model = args.model
     try:
         cmd = build_command(
-            agent=args.agent,
-            tier=args.tier,
+            agent=agent,
             cwd=cwd,
             model=model,
             permission=args.permission,
             timeout=args.timeout,
-            effort_override=args.effort,
+            effort=effort,
             verify_tools=not args.no_verify_tools,
         )
     except (ValueError, KeyError) as exc:
@@ -227,10 +328,9 @@ def run_agent(args):
             cmd = [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", exe, *cmd[1:]]
 
     base = {
-        "agent": args.agent,
-        "tier": args.tier,
+        "agent": agent,
         "permission": args.permission,
-        "effort": args.effort or TIER_EFFORT[args.tier],
+        "effort": effort,
         "model": model,
         "cwd": str(cwd),
         "brief": str(brief_path),
@@ -259,7 +359,7 @@ def run_agent(args):
         **base,
         "duration_seconds": round(time.monotonic() - started, 2),
         "agent_exit_code": proc.returncode,
-        "final_message": extract_final_message(args.agent, proc.stdout),
+        "final_message": extract_final_message(agent, proc.stdout),
         "stdout": proc.stdout,
         "stderr": proc.stderr,
     }
@@ -273,10 +373,209 @@ def run_agent(args):
     return emit(result, result["exit_code"])
 
 
+MODEL_SOURCES = {
+    "mcode": "mcode provider list --json",
+    "codex": "codex debug models",
+    "claude": "claude --help",
+    "pi": "pi --list-models",
+    "qoder": "qoder --list-models",
+    "codebuddy": "codebuddy --help",
+}
+
+
+def strip_ansi(text):
+    return ANSI_RE.sub("", text or "")
+
+
+def run_probe(command, timeout=PROBE_TIMEOUT):
+    """Run a discovery command and return (returncode, stdout, stderr).
+
+    On Windows the npm/pip shims are .cmd/.bat files that CreateProcess
+    cannot launch directly, so they are routed through the command
+    interpreter, same as the `run` path does.
+    """
+    cmd = list(command)
+    if os.name == "nt":
+        exe = shutil.which(cmd[0])
+        if exe and Path(exe).suffix.lower() in (".cmd", ".bat"):
+            cmd = [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", exe, *cmd[1:]]
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        check=False,
+    )
+    return proc.returncode, proc.stdout or "", proc.stderr or ""
+
+
+def _model_id(value):
+    """Normalize one model entry that may be a string or a dict."""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, dict):
+        for key in ("id", "model", "name", "slug", "modelId"):
+            candidate = value.get(key)
+            if isinstance(candidate, str) and candidate.strip():
+                return candidate.strip()
+    return None
+
+def parse_mcode_models(text):
+    data = json.loads(text)
+    providers = data.get("providers") if isinstance(data, dict) else None
+    if not isinstance(providers, list):
+        raise ValueError("no 'providers' array in mcode provider list output")
+    models = []
+    for provider in providers:
+        if not isinstance(provider, dict):
+            continue
+        entries = provider.get("models")
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            model_id = _model_id(entry)
+            if model_id and model_id not in models:
+                models.append(model_id)
+    return models
+
+
+def parse_codex_models(text):
+    data = json.loads(text)
+    entries = data.get("models") if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        raise ValueError("no 'models' array in codex debug models output")
+    models = []
+    for entry in entries:
+        model_id = _model_id(entry)
+        if model_id and model_id not in models:
+            models.append(model_id)
+    return models
+
+
+def parse_claude_models(text):
+    """Claude --help lists the latest-model aliases under the --model option."""
+    flat = re.sub(r"\s+", " ", strip_ansi(text))
+    match = re.search(r"--model\s+<model>(.*?)(?=\s--[A-Za-z][A-Za-z-]*\b)", flat)
+    desc = match.group(1) if match else flat
+    clause = re.search(r"\((?:e\.g\.|for example)[,:]?\s*(.*?)\)", desc)
+    candidates = clause.group(1) if clause else desc
+    aliases = []
+    for alias in re.findall(r"'([A-Za-z][A-Za-z0-9_.-]*)'", candidates):
+        if alias not in aliases:
+            aliases.append(alias)
+    if not aliases:
+        raise ValueError("could not find model aliases in claude --help output")
+    return aliases
+
+
+def parse_pi_models(text):
+    """pi --list-models prints a table; first two columns are provider/model."""
+    models = []
+    for line in strip_ansi(text).splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        provider, model = parts[0], parts[1]
+        if provider.lower() == "provider" or model.lower() == "model":
+            continue  # header row
+        entry = provider + "/" + model
+        if entry not in models:
+            models.append(entry)
+    if not models:
+        raise ValueError("no model rows parsed from pi --list-models output")
+    return models
+
+def parse_qoder_models(text):
+    """qoder --list-models prints a MODEL header then one model per line."""
+    models = []
+    for line in strip_ansi(text).splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.upper() == "MODEL":
+            continue
+        if line not in models:
+            models.append(line)
+    if not models:
+        raise ValueError("no model rows parsed from qoder --list-models output")
+    return models
+
+
+def parse_codebuddy_models(text):
+    match = re.search(r"Currently supported:\s*\(([^)]*)\)", strip_ansi(text))
+    if not match:
+        raise ValueError("no 'Currently supported: (...)' in codebuddy --help output")
+    models = []
+    for item in match.group(1).split(","):
+        item = item.strip()
+        if item and item not in models:
+            models.append(item)
+    if not models:
+        raise ValueError("empty model list in codebuddy --help output")
+    return models
+
+
+PROBE_COMMANDS = {
+    "mcode": (["mcode", "provider", "list", "--json"], parse_mcode_models),
+    "codex": (["codex", "debug", "models"], parse_codex_models),
+    "claude": (["claude", "--help"], parse_claude_models),
+    "pi": (["pi", "--list-models"], parse_pi_models),
+    "qoder": (["qoder", "--list-models"], parse_qoder_models),
+    "codebuddy": (["codebuddy", "--help"], parse_codebuddy_models),
+}
+
+
+def probe_models(agent):
+    """Probe one agent's model list.
+
+    Returns (models, error). models is None when the probe failed, in
+    which case error explains why. This function never raises.
+    """
+    command, parser = PROBE_COMMANDS[agent]
+    try:
+        returncode, stdout, stderr = run_probe(command)
+    except subprocess.TimeoutExpired:
+        return None, "timed out after " + str(PROBE_TIMEOUT) + "s"
+    except OSError as exc:
+        return None, "failed to launch " + command[0] + ": " + str(exc)
+    try:
+        if returncode != 0:
+            detail = (stderr or stdout or "").strip().splitlines()
+            message = detail[0].strip() if detail else "exit code " + str(returncode)
+            return None, "command failed (exit " + str(returncode) + "): " + message
+        return parser(stdout), None
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        return None, "could not parse output: " + str(exc)
+
 def list_agents(_args):
-    rows = [{"agent": agent, "installed": shutil.which(agent) is not None, "path": shutil.which(agent)}
-            for agent in AGENTS]
-    print(json.dumps(rows, ensure_ascii=False, indent=2))
+    """List locally installed agent CLIs and probe their model lists.
+
+    Never fails: a probe that errors, times out or cannot be parsed leaves
+    models=null with models_error explaining why.
+    """
+    rows = []
+    for agent in DISCOVERY_AGENTS:
+        path = shutil.which(agent)
+        row = {
+            "agent": agent,
+            "installed": path is not None,
+            "path": path,
+            "supported": agent in RUNNABLE_AGENTS,
+            "models": None,
+            "models_source": MODEL_SOURCES[agent],
+            "models_error": None,
+        }
+        if path is not None and not _args.no_models:
+            models, error = probe_models(agent)
+            row["models"] = models
+            row["models_error"] = error
+        rows.append(row)
+    print(dump_json(rows))
     return EXIT_OK
 
 
@@ -285,12 +584,16 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="verb", required=True)
 
     run_p = sub.add_parser("run", help="run a brief with one execution agent")
-    run_p.add_argument("--agent", choices=AGENTS, required=True)
-    run_p.add_argument("--tier", choices=TIERS, required=True)
+    run_p.add_argument("--agent", choices=AGENTS,
+                       help="execution agent; defaults to the agent stored in config.json")
+    run_p.usage = ("agent-bridge run [-h] [--agent {mcode,codex,claude}] --brief BRIEF "
+                   "[--cwd CWD] [--model MODEL] [--effort {low,medium,high}] "
+                   "[--permission {workspace,readonly,full}] [--timeout TIMEOUT] [--dry-run] [--no-verify-tools]")
     run_p.add_argument("--brief", required=True)
     run_p.add_argument("--cwd", default=os.getcwd())
     run_p.add_argument("--model", help="override the model for this run")
-    run_p.add_argument("--effort", help="override the tier's default effort")
+    run_p.add_argument("--effort", choices=EFFORT_LEVELS,
+                       help="override the effort level stored in config.json")
     run_p.add_argument("--permission", choices=PERMISSIONS, default="workspace")
     run_p.add_argument("--timeout", type=int, default=1800, help="seconds before the run is killed")
     run_p.add_argument("--dry-run", action="store_true", help="print the command without executing")
@@ -298,11 +601,23 @@ def main(argv=None):
                        help="claude only: do not pre-approve test/build commands; the agent can edit but cannot self-verify")
     run_p.set_defaults(func=run_agent)
 
-    sub.add_parser("list", help="show which execution agents are installed").set_defaults(func=list_agents)
+    list_p = sub.add_parser("list", help="show which agent CLIs are installed and probe their model lists")
+    list_p.add_argument("--no-models", action="store_true",
+                         help="only report installation status; do not probe model lists")
+    list_p.set_defaults(func=list_agents)
 
-    args = parser.parse_args(argv)
-    if args.verb == "run" and args.effort and args.effort not in EFFORT_LEVELS:
-        parser.error(f"--effort must be one of {EFFORT_LEVELS}")
+    sub.add_parser("status", help="report whether config.json exists and is valid").set_defaults(func=status_command)
+
+    config_p = sub.add_parser("config", help="read or write the persistent agent/effort settings")
+    config_sub = config_p.add_subparsers(dest="config_verb", required=True)
+    set_p = config_sub.add_parser("set", help="write agent and effort into config.json")
+    set_p.add_argument("--agent", choices=AGENTS, required=True)
+    set_p.add_argument("--effort", choices=EFFORT_LEVELS, required=True)
+    set_p.set_defaults(func=config_set_command)
+
+    args, unknown = parser.parse_known_args(argv)
+    if unknown:
+        parser.error("unrecognized arguments: " + " ".join(unknown))
     return args.func(args)
 
 
