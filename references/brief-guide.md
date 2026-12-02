@@ -8,10 +8,11 @@ The decision-making agent writes the brief; the executing agent works solely fro
 2. **What counts as done**: an observable artifact or state that a third party can inspect.
 3. **In scope / out of scope**: explicitly exclude adjacent changes that might seem convenient to include.
 4. **Permission boundaries**: what may and may not run; irreversible or high-impact operations must be left for human confirmation.
-5. **Hard requirements versus preferences**: put hard requirements in the acceptance criteria; put preferences under constraints and label them "negotiable".
-6. **Container**: the brief is passed to the wrapper script as a brief file in Markdown format.
+5. **Hard requirements versus preferences**: put hard requirements in the acceptance criteria; put preferences under constraints and label them "negotiable". Every acceptance criterion must trace back to an explicit requirement, an applicable constraint, or something necessary to demonstrate the requested outcome; a criterion with no such basis is a preference, not a must-have.
+6. **Open prerequisites**: treat access or approval that is not yet confirmed as an open prerequisite whenever the work depends on it, and mark in the brief which work waits on it.
+7. **Container**: the brief is passed to the wrapper script as a brief file in Markdown format.
 
-Ask questions only when the answers would materially change the brief, and ask at most three at a time. Otherwise make conservative assumptions, write the brief directly, and list the assumptions at the end.
+Ask questions only when the answers would materially change the brief, and ask at most three at a time. Otherwise make conservative assumptions, write the brief directly, and list the assumptions at the end. Surface a contradiction or infeasible objective before drafting around it. Include any decision or reference the next executor would otherwise have to recover from this conversation.
 
 ## Structure
 
@@ -31,10 +32,10 @@ Order the brief as "outcome → work → boundaries → format". If the task can
 - Out of scope: <changes that may look convenient but belong to another task>
 
 ## Constraints
-<Only rules the executor could violate without being told: interfaces to preserve, performance budgets, files not to touch. Do not repeat conventions already declared by the repository.>
+<Only rules the executor could violate without being told: interfaces to preserve, performance budgets, files not to touch. Do not repeat conventions already declared by the repository. Keep implementation choices open where multiple approaches satisfy the goal; prescribe a method only when the user requires it or the executor cannot proceed without it.>
 
 ## Acceptance criteria
-1. <A statement checkable by a command or by reading the diff.>
+1. <A statement checkable by a command or by reading the diff; each must-have derives from an explicit requirement, an applicable constraint, or something necessary to demonstrate the goal.>
 2. <Include failure paths.>
 
 ## Verification
@@ -61,15 +62,25 @@ Every acceptance criterion must be checkable by someone other than its author: n
 - Vague: "Tests pass."
 - Observable: "`python3 -m pytest tests/test_clamp.py -q` exits 0 and its output contains `3 passed`."
 
+Derive each must-have from the request itself, not from what would be convenient to check. Keep preferences identifiable so a reviewer can tell a deviation from a miss. Then read the criteria as a reviewer: could an executor satisfy every one and still miss the goal? If so, strengthen the criterion that permits that result rather than adding another.
+
 ## Pre-delivery self-check
 
-Read the brief once as the executing agent, using only the information in the brief:
+Read the brief twice: once as the executing agent, using only the information in the brief, then once as the reviewer.
+
+As the executing agent:
 
 - Can you start without asking questions? If not, add the missing inputs to the brief.
-- Can every criterion be checked by someone other than its author?
 - Are any terms, abbreviations, or file references undefined?
 - Could the executor reasonably do something the brief did not exclude?
 - Does the brief require operations outside the granted permissions?
+- If a prerequisite is open, does the brief show which work waits on it?
+
+As the reviewer:
+
+- Can every criterion be checked by someone other than its author?
+- Could the executor satisfy every criterion and still miss the goal?
+- Could a valid solution fail solely because the brief added a constraint the user never required?
 
 ## Tailor to the tier
 
