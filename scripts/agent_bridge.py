@@ -2,8 +2,9 @@
 """Unified runner that drives mcode / codex / claude CLIs with one interface.
 
 Parameter mappings live in references/agents.md. The agent and the effort
-level are fixed at initialization time in config.json; --agent / --effort are
-explicit overrides for a single run.
+level are fixed at initialization time in .agent-bridge/config.json under the
+invoking working directory; --agent / --effort are explicit overrides for a
+single run.
 
 Every supported CLI is described by one adapter class. The module-level
 ADAPTERS registry is the single source of truth: the runnable agents, the
@@ -23,8 +24,8 @@ import tempfile
 import time
 from pathlib import Path
 
-SKILL_DIR = Path(__file__).resolve().parent.parent
-CONFIG_FILE = SKILL_DIR / "config.json"
+CONFIG_DIR_NAME = ".agent-bridge"
+CONFIG_FILE_NAME = "config.json"
 
 EXIT_OK = 0
 EXIT_BAD_ARGS = 2
@@ -528,21 +529,32 @@ def route_windows_shim(cmd):
     return cmd
 
 
+def config_file():
+    """Return the config path in the invoking project.
+
+    The path is resolved against the process working directory, so the
+    invoking agent and its config file share one project directory. It is
+    deliberately not relative to this script's location.
+    """
+    return Path.cwd() / CONFIG_DIR_NAME / CONFIG_FILE_NAME
+
+
 def config_path_str():
-    return str(CONFIG_FILE)
+    return str(config_file())
 
 
 def read_config():
-    """Read and validate config.json.
+    """Read and validate the project config file.
 
     Returns (data, errors). data is the parsed object when the file holds
     readable JSON, otherwise None. errors explains why the config is not
     usable (empty list means the config is fully valid).
     """
-    if not CONFIG_FILE.is_file():
-        return None, ["config file not found: " + config_path_str()]
+    path = config_file()
+    if not path.is_file():
+        return None, ["config file not found: " + str(path)]
     try:
-        raw = CONFIG_FILE.read_text(encoding="utf-8")
+        raw = path.read_text(encoding="utf-8")
     except OSError as exc:
         return None, ["cannot read config file: " + str(exc)]
     try:
@@ -574,20 +586,22 @@ def config_value(data, field):
 
 
 def write_config(agent, effort):
-    """Atomically write config.json: temp file in the same dir + os.replace."""
+    """Atomically write the project config: temp file in the same dir + os.replace."""
     payload = {"agent": agent, "effort": effort}
     text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    path = config_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = None
     try:
         with tempfile.NamedTemporaryFile(
             mode="w", encoding="utf-8", newline="\n",
-            dir=str(CONFIG_FILE.parent), prefix=".config.", suffix=".tmp", delete=False,
+            dir=str(path.parent), prefix=".config.", suffix=".tmp", delete=False,
         ) as handle:
             tmp_path = handle.name
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp_path, CONFIG_FILE)
+        os.replace(tmp_path, path)
         tmp_path = None
     finally:
         if tmp_path and os.path.exists(tmp_path):
@@ -651,7 +665,10 @@ def config_set_command(args):
         return fail(EXIT_BAD_ARGS, "--agent must be one of " + ", ".join(AGENTS), "bad_args")
     if args.effort not in EFFORT_LEVELS:
         return fail(EXIT_BAD_ARGS, "--effort must be one of " + ", ".join(EFFORT_LEVELS), "bad_args")
-    payload = write_config(args.agent, args.effort)
+    try:
+        payload = write_config(args.agent, args.effort)
+    except OSError as exc:
+        return fail(EXIT_BAD_ARGS, "cannot write config file: " + str(exc), "bad_args")
     print(dump_json({"ok": True, "path": config_path_str(), "config": payload}))
     return EXIT_OK
 
@@ -904,8 +921,8 @@ DESCRIPTION
     agent-bridge drives the mcode, codex, claude and qoder command line
     agents through a single interface. The execution agent and the
     effort level are chosen once at initialization time and stored in
-    config.json; the --agent and --effort flags are per-call
-    overrides.
+    .agent-bridge/config.json under the working directory; the --agent
+    and --effort flags are per-call overrides.
 
     The brief is a UTF-8 text file whose full content is handed to the
     agent on stdin, so long briefs never hit the command line length
@@ -925,11 +942,13 @@ TOP_EXAMPLES = """\
 """
 
 TOP_FILES = """\
-    <skill root>/config.json
+    ./.agent-bridge/config.json
         Persistent selection of the execution agent and the effort
-        level. The file is created by "agent-bridge config set" and is
-        read by "agent-bridge run" and "agent-bridge status". It holds
-        personal settings and is ignored by git.
+        level, resolved against the current working directory (the
+        invoking project, not the skill directory). The file is created
+        by "agent-bridge config set" and is read by "agent-bridge run"
+        and "agent-bridge status". It holds personal settings; add
+        .agent-bridge/ to the project's .gitignore.
 """
 
 TOP_SEE_ALSO = """\
@@ -950,9 +969,9 @@ DESCRIPTION
     the result as JSON on stdout.
 
     The agent and the effort level are resolved in this order: an
-    explicit --agent or --effort wins, then the value stored in
-    config.json, and a missing value is an error (exit code 2,
-    error_category "not_initialized").
+    explicit --agent or --effort wins, then the value stored in the
+    project config (.agent-bridge/config.json), and a missing value is
+    an error (exit code 2, error_category "not_initialized").
 
     --brief is required. The file must exist and be readable as UTF-8
     text; its full content is passed to the agent on stdin. --cwd must
@@ -1019,14 +1038,14 @@ LIST_SEE_ALSO = """\
 
 STATUS_DESCRIPTION = """\
 NAME
-    agent-bridge status - report whether config.json exists and is valid
+    agent-bridge status - report whether the project config exists and is valid
 
 DESCRIPTION
     Prints a JSON object to stdout describing the persistent
-    configuration.
+    configuration in ./.agent-bridge/config.json.
 
-    The object has four keys: "initialized", true when config.json
-    exists and holds valid values; "path", the absolute path of the
+    The object has four keys: "initialized", true when the file exists
+    and holds valid values; "path", the absolute path of the
     configuration file; "config", the parsed object, or null when the
     configuration is unusable; and "errors", the list of reasons why
     the configuration is unusable, empty when it is valid.
@@ -1139,7 +1158,8 @@ def build_parser():
     run_p.add_argument(
         "--agent", choices=AGENTS,
         help="execution agent; an explicit value wins over the agent stored in "
-             "config.json; one of mcode, codex, claude, qoder",
+             "the project config (.agent-bridge/config.json); one of mcode, "
+             "codex, claude, qoder",
     )
     run_p.add_argument(
         "--brief", required=True, metavar="BRIEF",
@@ -1159,7 +1179,8 @@ def build_parser():
     run_p.add_argument(
         "--effort", choices=EFFORT_LEVELS,
         help="reasoning effort; an explicit value wins over the effort stored in "
-             "config.json; one of low, medium, high",
+             "the project config (.agent-bridge/config.json); one of low, "
+             "medium, high",
     )
     run_p.add_argument(
         "--permission", choices=PERMISSIONS, default="workspace",
@@ -1210,7 +1231,8 @@ def build_parser():
         formatter_class=ManHelpFormatter,
         description=STATUS_DESCRIPTION,
         epilog=man_epilog(STATUS_EXAMPLES, EXIT_STATUS_ALWAYS_OK, STATUS_SEE_ALSO),
-        help="report whether config.json exists and is valid",
+        help="report whether the project config (.agent-bridge/config.json) "
+             "exists and is valid",
     )
     add_help_option(status_p)
     status_p.set_defaults(func=status_command)
@@ -1232,7 +1254,7 @@ def build_parser():
         formatter_class=ManHelpFormatter,
         description=CONFIG_SET_DESCRIPTION,
         epilog=man_epilog(CONFIG_SET_EXAMPLES, EXIT_STATUS_CONFIG_SET, CONFIG_SET_SEE_ALSO),
-        help="write agent and effort into config.json",
+        help="write agent and effort into .agent-bridge/config.json",
     )
     add_help_option(set_p)
     set_p.add_argument(

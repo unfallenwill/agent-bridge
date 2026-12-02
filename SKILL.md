@@ -8,9 +8,9 @@ description: >-
 
 Separate decision-making from execution: the current agent understands the requirements, decides whether delegation is worthwhile, writes the brief, and reviews the result; the executing agent works solely from the brief. The goal is to reduce total token cost while maintaining delivery quality.
 
-Select the executing agent and effort once during initialization and save them to `config.json`; keep these defaults thereafter. `--agent` and `--effort` are explicit overrides for individual invocations only.
+Select the executing agent and effort once during initialization and save them to `.agent-bridge/config.json` in the invoking project's working directory; keep these defaults thereafter. `--agent` and `--effort` are explicit overrides for individual invocations only.
 
-The script is located at `scripts/agent_bridge.py` in this skill directory. `$AB` below denotes its absolute path. The cwd when the skill loads is the user's project directory; do not invoke the script through a relative path.
+The script is located at `scripts/agent_bridge.py` in this skill directory. `$AB` below denotes its absolute path. The cwd when the skill loads is the user's project directory; do not invoke the script through a relative path. The config file (`.agent-bridge/config.json`) is resolved against that working directory, not against the skill directory.
 
 ## Initialization (persist preferences)
 
@@ -22,7 +22,7 @@ The script is located at `scripts/agent_bridge.py` in this skill directory. `$AB
 
    stdout is JSON: `{"initialized": bool, "path": str, "config": obj|null, "errors": [str]}`. The exit code is always 0.
 
-   - `initialized=true`: `<skill root>/config.json` (the skill root is the directory containing this file) exists and contains valid values; proceed directly to "Workflow".
+   - `initialized=true`: `<working directory>/.agent-bridge/config.json` (resolved against the invoking agent's current working directory, i.e. the user's project, not the skill directory) exists and contains valid values; proceed directly to "Workflow".
    - `initialized=false`: the file is missing, the JSON is malformed, required fields are absent, or values are invalid; `errors` explains why.
 2. If `initialized=false`, use the **AskUserQuestion tool to ask both questions at once** (do not ask them across multiple turns):
    - **Executing agent**:
@@ -39,8 +39,8 @@ The script is located at `scripts/agent_bridge.py` in this skill directory. `$AB
    python3 $AB config set --agent <mcode|codex|claude|qoder> --effort <low|medium|high>
    ```
 
-   Both arguments are required. Valid values: `agent` ∈ mcode|codex|claude|qoder; `effort` ∈ low|medium|high. Success outputs `{"ok": true, "path": ..., "config": {...}}` and exits 0; invalid values exit 2 without writing the file. This file contains personal settings, is ignored by `.gitignore`, and must not be committed.
-4. Tell the user the configuration path (`path` in the `status` output) and explain how to change it: run `config set` again to overwrite it, or delete the file to be prompted again the next time the skill triggers.
+   Both arguments are required. Valid values: `agent` ∈ mcode|codex|claude|qoder; `effort` ∈ low|medium|high. Success outputs `{"ok": true, "path": ..., "config": {...}}` and exits 0; invalid values exit 2 without writing the file. The script creates `.agent-bridge/` in the current working directory; the file holds personal settings, so add `.agent-bridge/` to the project's `.gitignore` and do not commit it.
+4. Tell the user the configuration path (`path` in the `status` output) and explain how to change it: run `config set` again to overwrite it, or delete `.agent-bridge/config.json` to be prompted again the next time the skill triggers.
 
 
 ## Workflow

@@ -75,7 +75,7 @@ The output is a JSON array with `installed`, `path`, and `supported` for each kn
 
 ## First run
 
-Agent and effort are stored once in `config.json`, next to `SKILL.md`.
+Agent and effort are stored once per project in `.agent-bridge/config.json`, resolved against the current working directory — the project you invoke the skill from, not the skill directory. Run the examples below from the project root.
 
 ```bash
 # Define $AB for the examples below.
@@ -93,13 +93,13 @@ python3 "$AB" config set --agent codex --effort medium
 ```json
 {
   "initialized": true,
-  "path": "C:\\Users\\you\\.claude\\skills\\agent-bridge\\config.json",
+  "path": "C:\\Users\\you\\project\\.agent-bridge\\config.json",
   "config": { "agent": "codex", "effort": "medium" },
   "errors": []
 }
 ```
 
-To change the defaults, run `config set` again. To be prompted from scratch, delete `config.json`. The file contains personal settings, is covered by `.gitignore`, and should not be committed.
+To change the defaults, run `config set` again. To be prompted from scratch, delete `.agent-bridge/config.json`. The file contains personal settings; add `.agent-bridge/` to the project's `.gitignore` and do not commit it.
 
 ## Usage
 
@@ -169,7 +169,7 @@ Check every acceptance criterion in the brief and **run the verification command
 |---|---|
 | `run` | Execute one brief with one agent |
 | `list` | Show installed CLIs; probe their model lists unless `--no-models` |
-| `status` | Report whether `config.json` exists and is valid |
+| `status` | Report whether the project config exists and is valid |
 | `config set` | Persist the default agent and effort |
 
 Every command has a man-style `-h` page (`SYNOPSIS`, `NAME`, `DESCRIPTION`, `OPTIONS`, `EXAMPLES`, `EXIT STATUS`, `SEE ALSO`). The help text is authoritative for argument semantics.
@@ -180,8 +180,8 @@ Every command has a man-style `-h` page (`SYNOPSIS`, `NAME`, `DESCRIPTION`, `OPT
 |---|---|---|
 | `--brief PATH` | required | UTF-8 Markdown file; its full content is sent on stdin |
 | `--cwd DIR` | current directory | Working directory of the executor process |
-| `--agent` | `config.json` | `mcode` \| `codex` \| `claude` \| `qoder`; explicit value wins |
-| `--effort` | `config.json` | `low` \| `medium` \| `high`; explicit value wins |
+| `--agent` | project config | `mcode` \| `codex` \| `claude` \| `qoder`; explicit value wins |
+| `--effort` | project config | `low` \| `medium` \| `high`; explicit value wins |
 | `--model ID` | CLI default | Pass a specific model; no tier-based model selection is done |
 | `--permission` | `workspace` | `workspace` \| `readonly` \| `full` |
 | `--timeout SECONDS` | `1800` | Kill the executor after this many seconds |
@@ -256,7 +256,7 @@ For a discovery-only tool, subclass `AgentAdapter`, skip `build_command`, and re
 
 ## Repository layout
 
-```
+```text
 agent-bridge/
 ├── SKILL.md                  # Skill instructions loaded by Claude Code
 ├── README.md
@@ -266,11 +266,12 @@ agent-bridge/
 │   ├── routing.md            # When to delegate, and at which tier
 │   ├── brief-guide.md        # Brief template and acceptance criteria
 │   └── agents.md             # Per-CLI mappings, outputs, exit codes
-├── tests/
-│   ├── test_agent_bridge.py  # Behaviour tests (unittest)
-│   └── golden/dry_run.json   # Pinned command lines per adapter
-└── config.json               # Local settings, gitignored
+└── tests/
+    ├── test_agent_bridge.py  # Behaviour tests (unittest)
+    └── golden/dry_run.json   # Pinned command lines per adapter
 ```
+
+`.agent-bridge/config.json` is created in the project you invoke the skill from, so it never lives in this repository.
 
 ## Development
 
@@ -308,4 +309,4 @@ python3 -m unittest discover -s tests -v
 - The default `workspace` policy lets the executor edit inside the working directory. `full` disables the sandbox entirely.
 - Executing agents are instructed not to commit or push. Review the diff before you do.
 - Briefs travel on stdin, so they do not hit argument-length limits or appear in `ps`.
-- `config.json` holds personal settings and is gitignored. Keep it out of commits.
+- `.agent-bridge/config.json` holds personal settings; add `.agent-bridge/` to the project's `.gitignore` and keep it out of commits.

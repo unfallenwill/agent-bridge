@@ -1,6 +1,6 @@
 # Executing-agent argument mappings
 
-The `scripts/agent_bridge.py` script constructs command lines according to this document. The executing agent and effort are fixed during initialization and stored in `config.json`; `--agent` and `--effort` are per-invocation overrides.
+The `scripts/agent_bridge.py` script constructs command lines according to this document. The executing agent and effort are fixed during initialization and stored in `.agent-bridge/config.json` under the invoking working directory; `--agent` and `--effort` are per-invocation overrides.
 
 The `references/models.json` file is retained but no longer participates in model selection: the script does not select models by tier. It uses a model only when `--model` is explicitly supplied; otherwise each CLI uses its default model.
 
@@ -62,7 +62,7 @@ agent_bridge.py config set -h
 Every command supports `-h` / `--help`, producing a man-style plain-text page: `SYNOPSIS` (invocation syntax), `NAME` (one-line description), `DESCRIPTION` (behavior), `OPTIONS` (all arguments), `EXAMPLES` (invocation examples), `EXIT STATUS` (exit codes), and `SEE ALSO` (related commands and documentation); the top-level page also includes `COMMANDS` and `FILES`. The `-h` output is authoritative for argument semantics, valid values, and exit codes; this document is only an overview and does not reproduce the full help text.
 
 - The entire brief is supplied through **stdin**. mcode uses `--input -`; codex and claude end with `-`; qoder's `-p` reads stdin directly without a positional argument. Long briefs therefore do not exceed argument-length limits or appear in `ps`.
-- `--agent` and `--effort` are both **optional**; when omitted, the script reads them from `<skill root>/config.json`. If either value is unavailable, the script reports an error; there are no fallback defaults.
+- `--agent` and `--effort` are both **optional**; when omitted, the script reads them from `./.agent-bridge/config.json` (relative to the current working directory, not the skill directory). If either value is unavailable, the script reports an error; there are no fallback defaults.
 - `status` always exits 0 and writes `{"initialized": bool, "path": str, "config": obj|null, "errors": [str]}` to stdout. A missing file, malformed JSON, missing fields, and invalid values all produce `initialized=false` with an explanation in `errors`.
 - Both `config set` arguments are required. Invalid values exit 2 without writing the file. On success, the script writes a temporary file in the same directory, then atomically commits it with `os.replace`, and outputs `{"ok": true, "path": ..., "config": {...}}`.
 - `--dry-run` does not execute the agent, but **still validates** the brief, cwd, and whether the agent is installed. stderr prints one complete command whose stdin redirection uses the absolute brief path; stdout prints JSON (`command` is an array). Run it from the target `--cwd`: claude has no `--cwd` argument, so its working directory otherwise differs from the real run.

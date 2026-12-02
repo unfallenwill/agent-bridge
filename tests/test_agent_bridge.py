@@ -268,6 +268,43 @@ class StatusCommandTest(unittest.TestCase):
             self.assertIn(key, payload)
 
 
+class ConfigLocationTest(unittest.TestCase):
+    """The config belongs to the invoking project, not the skill directory."""
+
+    def config_path(self, directory):
+        return (Path(directory) / ".agent-bridge" / "config.json").resolve()
+
+    def test_status_resolves_config_against_working_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, _err = run_cli(["status"], cwd=tmp)
+            self.assertEqual(code, 0)
+            payload = json.loads(out)
+            self.assertEqual(Path(payload["path"]).resolve(), self.config_path(tmp))
+            self.assertFalse(payload["initialized"])
+            self.assertTrue(payload["errors"])
+
+    def test_config_set_creates_project_config_in_cwd(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, _err = run_cli(
+                ["config", "set", "--agent", "codex", "--effort", "low"],
+                cwd=tmp,
+            )
+            self.assertEqual(code, 0)
+            payload = json.loads(out)
+            path = self.config_path(tmp)
+            self.assertEqual(Path(payload["path"]).resolve(), path)
+            self.assertEqual(
+                json.loads(path.read_text(encoding="utf-8")),
+                {"agent": "codex", "effort": "low"},
+            )
+
+            code, out, _err = run_cli(["status"], cwd=tmp)
+            self.assertEqual(code, 0)
+            status = json.loads(out)
+            self.assertTrue(status["initialized"])
+            self.assertEqual(status["config"], {"agent": "codex", "effort": "low"})
+
+
 class HelpTest(unittest.TestCase):
     """Every command prints a man style page on -h/--help."""
 
