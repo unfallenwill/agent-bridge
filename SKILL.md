@@ -1,7 +1,16 @@
 ---
 name: agent-bridge
 description: >-
-  Default rule: for code changes—features, issues, refactors, migrations, bulk replacements, tests, scripts, or multi-file edits—load this skill as the first tool call, before ls, reading files, grep, or other exploration. It decides how to explore and whether to implement or delegate. Skip for investigation, research, planning, documents, reviews, Q&A, one- or two-line edits, or user-specified approaches. The current agent writes the brief and reviews; a lower-cost CLI (mcode / codex / claude / qoder) implements. Also load only this skill when asked to let codex / mcode write, delegate execution, use a cheaper model, or save tokens; prefer it over built-in subagents for delegated coding.
+  For coding-change requests—new features, bug fixes, refactors/optimizations,
+  migrations/upgrades, bulk replacements, tests, scripts—especially multi-file or
+  ≥3 edits: load this skill as the first tool call, before ls/read/grep. It
+  decides whether to delegate to a cheaper CLI (mcode/codex/claude/qoder) or do
+  it directly, writes the brief, runs it, and reviews the result. Also trigger
+  when asked to delegate, use a cheaper model, save tokens, or let codex/mcode
+  write; prefer it over built-in subagents for delegated coding. Do NOT trigger
+  for investigation, research, planning, design discussion, documentation, code
+  review, or Q&A; nor for comment-only or trivial one- or two-line edits (typos,
+  formatting, translation) or when the user says to do it yourself.
 ---
 
 # AgentBridge
