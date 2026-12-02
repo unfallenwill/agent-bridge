@@ -1,12 +1,12 @@
-# AgentBridge
+# Yifang
 
 **Decide with your strongest model. Execute with your cheapest.**
 
-AgentBridge is a Claude Code skill that splits a coding task into two roles. The **decision agent** — the model you are talking to — reads the request, decides whether delegation is worth it, writes a Markdown brief, and reviews the result. The **executing agent** — `mcode`, `codex`, `claude`, or `qoder` — implements the task from the brief alone.
+Yifang is a Claude Code skill that splits a coding task into two roles. The **decision agent** — the model you are talking to — reads the request, decides whether delegation is worth it, writes a Markdown brief, and reviews the result. The **executing agent** — `mcode`, `codex`, `claude`, or `qoder` — implements the task from the brief alone.
 
-One script hides the differences between the four CLIs behind a single interface, so the decision agent never has to remember each tool's flags, sandbox model, session format, or output shape.
+One executable hides the differences between the four CLIs behind a single interface, so the decision agent never has to remember each tool's flags, sandbox model, session format, or output shape.
 
-![AgentBridge workflow: route the task, write a brief, run one of four CLIs, review the JSON result, then accept or rework](assets/agent-bridge-flow.svg)
+![Yifang workflow: route the task, write a brief, run one of four CLIs, review the JSON result, then accept or rework](assets/yifang-flow.svg)
 
 ## Why
 
@@ -30,47 +30,50 @@ The mappings in [`references/agents.md`](references/agents.md) were last verifie
 
 ## Requirements
 
-- **Python 3.** Standard library only — no `pip install`, no virtualenv needed.
+- **No Go, Python, or Node.js runtime is needed** to use a released executable. **Go 1.24+** is needed only when building from source.
+- A POSIX shell with `curl` or `wget` on Unix, or PowerShell on Windows, is needed only for the first download.
 - **At least one executing CLI** installed and authenticated: `mcode`, `codex`, `claude`, or `qoder`.
-- **Claude Code**, for the skill to activate automatically. The CLI script also works on its own.
+- **Claude Code**, for the skill to activate automatically. The executable also works on its own.
 
 ## Install
 
 Install the skill at user scope:
 
 ```bash
-git clone git@github.com:unfallenwill/agent-bridge.git ~/.claude/skills/agent-bridge
+git clone git@github.com:unfallenwill/yifang.git ~/.claude/skills/yifang
+~/.claude/skills/yifang/scripts/yifang list --no-models
 ```
 
 Or vendor it into one project:
 
 ```bash
-git clone git@github.com:unfallenwill/agent-bridge.git .claude/skills/agent-bridge
+git clone git@github.com:unfallenwill/yifang.git .claude/skills/yifang
+.claude/skills/yifang/scripts/yifang list --no-models
 ```
 
-Check that the script can see your CLIs:
+Check that the executable can see your CLIs:
 
 ```bash
-python3 ~/.claude/skills/agent-bridge/scripts/agent_bridge.py list --no-models
+~/.claude/skills/yifang/scripts/yifang list --no-models
 ```
 
 The output is a JSON array with `installed`, `path`, and `supported` for each known CLI. `--no-models` performs installation detection only and starts no subprocesses.
 
-> **Windows:** if `python3` is not on `PATH`, use `python`, `py -3`, or `uv run --no-project python` with the same script path.
+> **Windows:** use `scripts\yifang.ps1`; the launcher downloads the binary on first use. The binary is cached under `%LOCALAPPDATA%\Yifang`.
 
 ## First run
 
-Agent and effort are stored once per project in `.agent-bridge/config.json`, resolved against the current working directory — the project you invoke the skill from, not the skill directory. Run the examples below from the project root.
+Agent and effort are stored once per project in `.yifang/config.json`, resolved against the current working directory — the project you invoke the skill from, not the skill directory. Run the examples below from the project root.
 
 ```bash
 # Define $AB for the examples below.
-AB=~/.claude/skills/agent-bridge/scripts/agent_bridge.py
+AB=~/.claude/skills/yifang/scripts/yifang
 
 # Is initialization complete?
-python3 "$AB" status
+"$AB" status
 
 # Pick an executor and a default effort.
-python3 "$AB" config set --agent codex --effort medium
+"$AB" config set --agent codex --effort medium
 ```
 
 `status` always exits 0 and prints:
@@ -78,13 +81,13 @@ python3 "$AB" config set --agent codex --effort medium
 ```json
 {
   "initialized": true,
-  "path": "C:\\Users\\you\\project\\.agent-bridge\\config.json",
+  "path": "C:\\Users\\you\\project\\.yifang\\config.json",
   "config": { "agent": "codex", "effort": "medium" },
   "errors": []
 }
 ```
 
-To change the defaults, run `config set` again. To be prompted from scratch, delete `.agent-bridge/config.json`. The file contains personal settings; add `.agent-bridge/` to the project's `.gitignore` and do not commit it.
+To change the defaults, run `config set` again. To be prompted from scratch, delete `.yifang/config.json`. The file contains personal settings; add `.yifang/` to the project's `.gitignore` and do not commit it.
 
 ## Usage
 
@@ -114,17 +117,17 @@ The brief is a Markdown file passed to the executor on stdin. It must stand alon
 
 ```bash
 # Always inspect the generated command line the first time.
-python3 "$AB" run --brief ./brief.md --cwd ./project --dry-run
+"$AB" run --brief ./brief.md --cwd ./project --dry-run
 
 # Then execute.
-python3 "$AB" run --brief ./brief.md --cwd ./project
+"$AB" run --brief ./brief.md --cwd ./project
 ```
 
 `--dry-run` validates the brief, the working directory, and the agent installation, then prints the exact command it would run — without invoking the agent. Run it from the target `--cwd`, because `claude` has no `--cwd` flag and inherits the process directory.
 
 ### 3. Review the result
 
-The script writes one JSON object to stdout:
+The executable writes one JSON object to stdout:
 
 ```json
 {
@@ -205,7 +208,7 @@ A single brief should not exceed 80 lines. If it must, the task is not understoo
 `run` returns a `session_id`. Pass it to `--resume` to continue the same executor session:
 
 ```bash
-python3 "$AB" run --brief ./fix.md --cwd ./project --resume <session_id>
+"$AB" run --brief ./fix.md --cwd ./project --resume <session_id>
 ```
 
 - A session is bound to one agent **and** one working directory. Changing either invalidates it.
@@ -228,53 +231,68 @@ python3 "$AB" run --brief ./fix.md --cwd ./project --resume <session_id>
 
 ## Extending
 
-Each CLI is one adapter class in [`scripts/agent_bridge.py`](scripts/agent_bridge.py). The module-level `ADAPTERS` registry is the single source of truth: runnable agents, discovery order, probe commands, and permission mappings all derive from it.
+Each CLI is one adapter in [`internal/agent/adapters.go`](internal/agent/adapters.go). `agent.DefaultAdapters` supplies the built-in display order; `agent.NewRegistry` owns lookup and runnable filtering without package-level mutable state.
 
 To add an executable agent:
 
-1. Subclass `ExecutableAdapter`.
-2. Implement `name`, `models_source`, `build_command(...)`, `extract_final_message(...)`, `probe_command()`, and `parse_models(text)`.
-3. Optionally implement `extract_session_id(stdout_text)` — return `None` on failure, never raise.
-4. Add the class to `ADAPTERS`.
+1. Implement the `ExecutableAdapter` interface: `Name()`, `Runnable()`, `ModelsSource()`, `BuildCommand(spec)`, `ExtractFinalMessage(stdout)`, `ExtractSessionID(stdout)`, `ProbeCommand()`, and `ParseModels(text)`.
+2. Implement `ExtractSessionID` so it returns `""` on unparseable output — it must never fail.
+3. Add the adapter to `DefaultAdapters`, or pass it to `agent.NewRegistry` from a custom entry point.
 
-For a discovery-only tool, subclass `AgentAdapter`, skip `build_command`, and register it in `ADAPTERS`; the discovery order is derived automatically. See [`references/agents.md`](references/agents.md) for the full mapping tables.
+For a discovery-only tool, implement `Adapter` without `BuildCommand` and register it the same way; the discovery order is derived automatically. See [`references/agents.md`](references/agents.md) for the full mapping tables.
 
 ## Repository layout
 
 ```text
-agent-bridge/
+yifang/
 ├── SKILL.md                  # Skill instructions loaded by Claude Code
 ├── README.md
+├── Makefile                  # Build, install, and cross-compile targets
+├── go.mod
 ├── assets/
-│   └── agent-bridge-flow.svg # Workflow diagram used in this README
-├── agents/openai.yaml        # Skill display metadata
-├── scripts/agent_bridge.py   # The unified runner
+│   └── yifang-flow.svg # Workflow diagram used in this README
+├── cmd/yifang/main.go        # Thin process entry point
+├── scripts/
+│   ├── yifang                # Universal Unix launcher
+│   ├── yifang.ps1            # Universal Windows launcher
+│   ├── install.sh            # Release downloader for Unix
+│   └── install.ps1           # Release downloader for Windows
+├── internal/
+│   ├── agent/                # Agent adapters and immutable registry
+│   ├── cli/                  # Cobra commands, output models, help, and tests
+│   ├── config/               # Typed config store and validation
+│   ├── process/              # os/exec runner and platform shims
+│   └── run/                  # Run orchestration and model probing
 ├── references/
 │   ├── routing.md            # When to delegate, and at which tier
 │   ├── brief-guide.md        # Brief template and acceptance criteria
 │   └── agents.md             # Per-CLI mappings, outputs, exit codes
-└── tests/
-    ├── test_agent_bridge.py  # Behaviour tests (unittest)
-    └── golden/dry_run.json   # Pinned command lines per adapter
+└── internal/cli/testdata/dry_run.json # Pinned command lines
 ```
 
-`.agent-bridge/config.json` is created in the project you invoke the skill from, so it never lives in this repository.
+`.yifang/config.json` is created in the project you invoke the skill from, so it never lives in this repository.
 
 ## Development
 
-The tests use only the standard library. Run them from the skill root:
+Tests use Go's standard `testing` package with injected fakes and temporary directories. Run them from the skill root:
 
 ```bash
-python3 -m unittest discover -s tests -v
+go test ./...
 ```
 
-`tests/golden/dry_run.json` pins the exact command line each adapter builds. Update it deliberately when an argument mapping changes.
+`internal/cli/testdata/dry_run.json` pins the exact command line each adapter builds, and the Go tests replay every case against it. Update it deliberately when an argument mapping changes.
+
+Build the executable for the current platform with `make build`; `make build-all` cross-compiles for every supported platform.
+
+## Releasing
+
+Pushing a `v*` tag runs the GoReleaser workflow and publishes archives for Linux, macOS, and Windows on amd64 and arm64, plus `checksums.txt`. The launchers download the matching archive and verify its SHA-256 checksum. Update the default version in `scripts/yifang`, `scripts/install.sh`, `scripts/yifang.ps1`, and `scripts/install.ps1` when the default install version changes, or set `YIFANG_VERSION`/pass an explicit version.
 
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| `python3: command not found` | Use your Python 3 binary: `python`, `py -3`, or `uv run --no-project python` |
+| `yifang: command not found` | Run `./scripts/yifang --help` from the skill root (Windows: `scripts\yifang.ps1 --help`), or `make build && make install` if you have Go |
 | `error_category: not_initialized` (exit 2) | Run `config set --agent … --effort …` |
 | Exit 3 | Install the CLI or put it on `PATH`; check with `list --no-models` |
 | Exit 4 | Authenticate the CLI as you normally would, then retry |
@@ -296,4 +314,4 @@ python3 -m unittest discover -s tests -v
 - The default `workspace` policy lets the executor edit inside the working directory. `full` disables the sandbox entirely.
 - Executing agents are instructed not to commit or push. Review the diff before you do.
 - Briefs travel on stdin, so they do not hit argument-length limits or appear in `ps`.
-- `.agent-bridge/config.json` holds personal settings; add `.agent-bridge/` to the project's `.gitignore` and keep it out of commits.
+- `.yifang/config.json` holds personal settings; add `.yifang/` to the project's `.gitignore` and keep it out of commits.

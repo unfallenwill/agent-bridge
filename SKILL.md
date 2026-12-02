@@ -1,5 +1,5 @@
 ---
-name: agent-bridge
+name: yifang
 description: >-
   For coding-change requests—new features, bug fixes, refactors/optimizations,
   migrations/upgrades, bulk replacements, tests, scripts—especially multi-file or
@@ -13,25 +13,29 @@ description: >-
   formatting, translation) or when the user says to do it yourself.
 ---
 
-# AgentBridge
+# Yifang
 
 Separate decision-making from execution: the current agent understands the requirements, decides whether delegation is worthwhile, writes the brief, and reviews the result; the executing agent works solely from the brief. The goal is to reduce total token cost while maintaining delivery quality.
 
-Select the executing agent and effort once during initialization and save them to `.agent-bridge/config.json` in the invoking project's working directory; keep these defaults thereafter. `--agent` and `--effort` are explicit overrides for individual invocations only.
+Select the executing agent and effort once during initialization and save them to `.yifang/config.json` in the invoking project's working directory; keep these defaults thereafter. `--agent` and `--effort` are explicit overrides for individual invocations only.
 
-The script is located at `scripts/agent_bridge.py` in this skill directory. `$AB` below denotes its absolute path. The cwd when the skill loads is the user's project directory; do not invoke the script through a relative path. The config file (`.agent-bridge/config.json`) is resolved against that working directory, not against the skill directory.
+The stable entry point is `scripts/yifang` in this skill directory (`scripts/yifang.ps1` on Windows). `$AB` below denotes that launcher's absolute path. On first invocation it checks the user cache for `bin/yifang`; when the binary is missing or the requested version changes, it downloads the matching GitHub Release archive, verifies its SHA-256 checksum, installs it atomically, and then executes it. The cache defaults to `$XDG_CACHE_HOME/yifang` or `$HOME/.cache/yifang` on Unix, and `%LOCALAPPDATA%\\Yifang` on Windows. Override it with `YIFANG_CACHE_DIR` and select a release with `YIFANG_VERSION`. No Go toolchain is needed for this path; `make build` (Go 1.24+) remains a developer fallback. The cwd when the skill loads is the user's project directory; do not invoke the launcher through a relative path. The config file (`.yifang/config.json`) is resolved against that working directory, not against the skill directory.
+
+## Bootstrap (first run)
+
+Before the initialization step, run `$AB status`. The launcher performs the platform/version check and first-use download automatically. If the download fails because the release is unavailable or the network is blocked, report the installer's error and stop; do not continue the workflow with a missing binary.
 
 ## Initialization (persist preferences)
 
-1. On every invocation of this skill, run `$AB status` first and let the script determine whether initialization is complete. **The decision-making agent (the current agent) must perform this step itself; do not delegate it to the executing agent**—the executing agent has no AskUserQuestion tool and cannot choose preferences on the user's behalf.
+1. On every invocation of this skill, run `$AB status` first and let the executable determine whether initialization is complete. **The decision-making agent (the current agent) must perform this step itself; do not delegate it to the executing agent**—the executing agent has no AskUserQuestion tool and cannot choose preferences on the user's behalf.
 
    ```bash
-   python3 $AB status
+   $AB status
    ```
 
    stdout is JSON: `{"initialized": bool, "path": str, "config": obj|null, "errors": [str]}`. The exit code is always 0.
 
-   - `initialized=true`: `<working directory>/.agent-bridge/config.json` (resolved against the invoking agent's current working directory, i.e. the user's project, not the skill directory) exists and contains valid values; proceed directly to "Workflow".
+   - `initialized=true`: `<working directory>/.yifang/config.json` (resolved against the invoking agent's current working directory, i.e. the user's project, not the skill directory) exists and contains valid values; proceed directly to "Workflow".
    - `initialized=false`: the file is missing, the JSON is malformed, required fields are absent, or values are invalid; `errors` explains why.
 2. If `initialized=false`, use the **AskUserQuestion tool to ask both questions at once** (do not ask them across multiple turns):
    - **Executing agent**:
@@ -42,34 +46,34 @@ The script is located at `scripts/agent_bridge.py` in this skill directory. `$AB
    - **Default effort**: `low` (saves tokens; suitable for mechanical tasks) / `medium` (default; complex changes) / `high` (high-risk or difficult tasks).
    Include a description and suitable use cases for every option.
    If AskUserQuestion is unavailable in the current environment, ask both questions together in ordinary conversation instead, then persist the answers normally.
-3. Use the script to write the answers to the configuration (do not edit the file manually; the script validates values and writes atomically):
+3. Use the executable to write the answers to the configuration (do not edit the file manually; it validates values and writes atomically):
 
    ```bash
-   python3 $AB config set --agent <mcode|codex|claude|qoder> --effort <low|medium|high>
+   $AB config set --agent <mcode|codex|claude|qoder> --effort <low|medium|high>
    ```
 
-   Both arguments are required. Valid values: `agent` ∈ mcode|codex|claude|qoder; `effort` ∈ low|medium|high. Success outputs `{"ok": true, "path": ..., "config": {...}}` and exits 0; invalid values exit 2 without writing the file. The script creates `.agent-bridge/` in the current working directory; the file holds personal settings, so add `.agent-bridge/` to the project's `.gitignore` and do not commit it.
-4. Tell the user the configuration path (`path` in the `status` output) and explain how to change it: run `config set` again to overwrite it, or delete `.agent-bridge/config.json` to be prompted again the next time the skill triggers.
+   Both arguments are required. Valid values: `agent` ∈ mcode|codex|claude|qoder; `effort` ∈ low|medium|high. Success outputs `{"ok": true, "path": ..., "config": {...}}` and exits 0; invalid values exit 2 without writing the file. The executable creates `.yifang/` in the current working directory; the file holds personal settings, so add `.yifang/` to the project's `.gitignore` and do not commit it.
+4. Tell the user the configuration path (`path` in the `status` output) and explain how to change it: run `config set` again to overwrite it, or delete `.yifang/config.json` to be prompted again the next time the skill triggers.
 
 
 ## Workflow
 
-Before the first use, verify that the executing agent is available: `python3 $AB list --no-models` (installation detection only; fast). Run `python3 $AB list` only when you need the available models for each agent (it invokes each CLI in turn to probe them; slower). Then:
+Before the first use, verify that the executing agent is available: `$AB list --no-models` (installation detection only; fast). Run `$AB list` only when you need the available models for each agent (it invokes each CLI in turn to probe them; slower). Then:
 
 1. **Decide whether to delegate**: follow `references/routing.md` in order to determine whether the current task's cost and risk justify delegation, splitting the task as directed when necessary.
 2. **If delegation is not worthwhile, do it yourself**: edit and verify it yourself; stop here.
 3. **Write the brief**: follow `references/brief-guide.md`. Split complex tasks into subtasks first, with an independent brief for each subtask.
-4. **Delegate execution**: the script resolves the agent and effort itself. **Do not manually read config.json or pass `--agent` / `--effort` in the command**:
+4. **Delegate execution**: the executable resolves the agent and effort itself. **Do not manually read config.json or pass `--agent` / `--effort` in the command**:
 
    ```bash
-   python3 $AB run --brief <brief.md> --cwd <working-directory>
+   $AB run --brief <brief.md> --cwd <working-directory>
    ```
 
-   Effort comes from the `config.json` written during initialization by default; no argument is needed ordinarily. Add `--agent` / `--effort` only to temporarily switch the agent or effort; explicit arguments take precedence over config.json. Resolution order: for agent, explicit `--agent` > config.json > error if missing; for effort, explicit `--effort` > config.json > error if missing. If either is missing and there is no valid configuration, the script exits 2 with `error_category=not_initialized`; follow "Initialization".
+   Effort comes from the `config.json` written during initialization by default; no argument is needed ordinarily. Add `--agent` / `--effort` only to temporarily switch the agent or effort; explicit arguments take precedence over config.json. Resolution order: for agent, explicit `--agent` > config.json > error if missing; for effort, explicit `--effort` > config.json > error if missing. If either is missing and there is no valid configuration, the executable exits 2 with `error_category=not_initialized`; follow "Initialization".
 
 
-   The first time you use an agent, or after changing its argument mappings, add `--dry-run` first to inspect the generated command line (run it from the target `--cwd`; its stderr line can then be copied and executed directly). The script encapsulates all CLI argument differences; see `references/agents.md` for the mapping tables.
-5. **Review the result**: read `final_message`, `session_id`, and `exit_code` in the script's stdout JSON (the latter is the script's own exit code; see the exit-code table in `references/agents.md`; the executing agent's original return code is in `agent_exit_code`). `session_id` identifies this execution's session; use `run --resume <id>` to continue it across multiple turns (see "Session reuse"). Check every acceptance criterion in the brief and **run its verification commands yourself**; do not rely solely on the executing agent's report.
+   The first time you use an agent, or after changing its argument mappings, add `--dry-run` first to inspect the generated command line (run it from the target `--cwd`; its stderr line can then be copied and executed directly). The executable encapsulates all CLI argument differences; see `references/agents.md` for the mapping tables.
+5. **Review the result**: read `final_message`, `session_id`, and `exit_code` in the executable's stdout JSON (the latter is Yifang's own exit code; see the exit-code table in `references/agents.md`; the executing agent's original return code is in `agent_exit_code`). `session_id` identifies this execution's session; use `run --resume <id>` to continue it across multiple turns (see "Session reuse"). Check every acceptance criterion in the brief and **run its verification commands yourself**; do not rely solely on the executing agent's report.
 6. **Rework or accept**: if the result fails, write the failed criteria and actual output into a rework brief and invoke `run` again (every invocation starts a new session by default; the executing agent has no memory across invocations, so the rework brief must contain its own context). Add `--resume <session_id>` only when you specifically need to continue the same session, at the cost of accumulated context and more tokens. **Rework the same task at most twice**; the decision-making agent takes over after the third failure.
 
 ### Session reuse (optional)
@@ -78,7 +82,7 @@ The JSON output of `run` contains `session_id` (`null` for `--dry-run`): the id 
 
 - **Reuse only with the same agent + same cwd**: session ids are bound to a particular CLI and working directory; changing either invalidates the session.
 - **Reuse accumulates context**: more turns mean longer context, greater token consumption, and potentially irrelevant history.
-- **New sessions remain the default**: the script never resumes implicitly; every `run` starts a new session unless `--resume` is explicitly supplied.
+- **New sessions remain the default**: the executable never resumes implicitly; every `run` starts a new session unless `--resume` is explicitly supplied.
 - When reusing a session, `--agent` must match the initial invocation (it can be omitted, in which case the agent in `config.json` is used), and `--cwd` must also match.
 
 ## Boundaries
@@ -95,7 +99,7 @@ The JSON output of `run` contains `session_id` (`null` for `--dry-run`): the id 
 
 Every command supports `-h` / `--help`, producing a man-style plain-text page with a fixed structure:
 
-- `SYNOPSIS` — invocation syntax (generated by argparse).
+- `SYNOPSIS` — invocation syntax (generated by Cobra/pflag).
 - `NAME` — one-line description: command name + purpose.
 - `DESCRIPTION` — behavior: argument resolution, output, and boundaries.
 - `OPTIONS` — all arguments, with valid values and meanings.

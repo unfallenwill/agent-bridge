@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 830" width="1000" height="830" role="img" aria-labelledby="flow-title flow-desc">
-  <title id="flow-title">AgentBridge workflow</title>
-  <desc id="flow-desc">The decision agent routes the task, writes a brief for L1 or L2 work, runs agent_bridge.py against mcode, codex, claude, or qoder, then reviews the JSON result and either accepts it or reworks it at most twice.</desc>
+  <title id="flow-title">Yifang workflow</title>
+  <desc id="flow-desc">The decision agent routes the task, writes a brief for L1 or L2 work, runs yifang against mcode, codex, claude, or qoder, then reviews the JSON result and either accepts it or reworks it at most twice.</desc>
 
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
@@ -50,7 +50,7 @@
 
   <!-- run -->
   <rect x="350" y="402" width="300" height="76" rx="14" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.6"/>
-  <text x="500" y="430" text-anchor="middle" dominant-baseline="middle" class="mono" font-size="14" font-weight="600" fill="#1e3a8a">agent_bridge.py run</text>
+  <text x="500" y="430" text-anchor="middle" dominant-baseline="middle" class="mono" font-size="14" font-weight="600" fill="#1e3a8a">yifang run</text>
   <text x="500" y="453" text-anchor="middle" dominant-baseline="middle" class="sans" font-size="11" fill="#1d4ed8">one command for all four CLIs</text>
 
   <!-- fan out to the four CLIs -->

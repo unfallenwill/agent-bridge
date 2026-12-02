@@ -1,0 +1,31 @@
+#!/usr/bin/env sh
+# Universal Yifang launcher: bootstrap the matching release, then exec it.
+
+set -eu
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+DEFAULT_VERSION="v0.1.0"
+VERSION=${YIFANG_VERSION:-$DEFAULT_VERSION}
+case "$VERSION" in
+  v*) ;;
+  *) VERSION="v$VERSION" ;;
+esac
+
+if [ -n "${YIFANG_CACHE_DIR:-}" ]; then
+  CACHE_ROOT=$YIFANG_CACHE_DIR
+elif [ -n "${XDG_CACHE_HOME:-}" ]; then
+  CACHE_ROOT=$XDG_CACHE_HOME/yifang
+else
+  CACHE_ROOT=${HOME:-/tmp}/.cache/yifang
+fi
+
+BIN="$CACHE_ROOT/bin/yifang"
+MARKER="$CACHE_ROOT/.version"
+
+if [ ! -x "$BIN" ] || [ ! -f "$MARKER" ] || [ "$(cat "$MARKER")" != "$VERSION" ]; then
+  mkdir -p "$CACHE_ROOT"
+  (cd "$CACHE_ROOT" && "$SCRIPT_DIR/install.sh" "$VERSION")
+  printf '%s\n' "$VERSION" > "$MARKER"
+fi
+
+exec "$BIN" "$@"
