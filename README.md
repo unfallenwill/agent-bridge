@@ -6,22 +6,7 @@ AgentBridge is a Claude Code skill that splits a coding task into two roles. The
 
 One script hides the differences between the four CLIs behind a single interface, so the decision agent never has to remember each tool's flags, sandbox model, session format, or output shape.
 
-```
-task
-  │
-  ▼
-decision agent ── routing.md ──┬── L0: small or judgment-heavy → do it yourself
-  │                            └── L1/L2: write a brief (brief-guide.md)
-  ▼
-agent_bridge.py run
-  │
-  ├──▶ mcode / codex / claude / qoder
-  │         │
-  │         ▼
-  │    one JSON result
-  ▼
-review against acceptance criteria ──▶ accept, or rework (at most twice)
-```
+![AgentBridge workflow: route the task, write a brief, run one of four CLIs, review the JSON result, then accept or rework](assets/agent-bridge-flow.svg)
 
 ## Why
 
@@ -41,7 +26,7 @@ review against acceptance criteria ──▶ accept, or rework (at most twice)
 | `pi` | Discovery only | — | Listed and model-probed, but not runnable |
 | `codebuddy` | Discovery only | — | Listed and model-probed, but not runnable |
 
-The mappings in [`references/agents.md`](references/agents.md) were last verified against: mcode 0.7.10, codex-cli 0.172.0, claude 2.1.332, qodercli 1.1.95.
+The mappings in [`references/agents.md`](references/agents.md) were last verified against: mcode 0.7.10, codex-cli 0.172.0, claude 2.1.332, qodercli 1.1.95. Re-check them after upgrading a CLI.
 
 ## Requirements
 
@@ -199,7 +184,7 @@ Every command has a man-style `-h` page (`SYNOPSIS`, `NAME`, `DESCRIPTION`, `OPT
 
 `full` is never inferred; it must be requested explicitly. Use it only in an isolated environment.
 
-Under `workspace`, `claude` may run an allowlist of test, build, and inspection commands (`python3`, `pytest`, `npm`, `pnpm`, `npx`, `yarn`, `node`, `go`, `cargo`, `make`, `git diff`, `git status`, `git ls-files`). Use `--no-verify-tools` to remove the allowlist, but then the decision agent must perform verification itself.
+Under `workspace`, `claude` may run an allowlist of test, build, and inspection commands (`python3`, `python`, `pytest`, `npm`, `pnpm`, `npx`, `yarn`, `node`, `go`, `cargo`, `make`, `git diff`, `git status`, `git ls-files`). Use `--no-verify-tools` to remove the allowlist, but then the decision agent must perform verification itself.
 
 ## Routing in 30 seconds
 
@@ -207,11 +192,11 @@ Before any delegation, [`references/routing.md`](references/routing.md) is appli
 
 | Tier | Use when | Resource |
 |---|---|---|
-| **L0** | 1–2 edits, location known, no interface change, or the task is judgment/exploration itself | Do it yourself |
-| **L1** | ≥3 edits or commands, confined to one module, acceptance expressible as commands | One executor, one brief |
+| **L0** | 1–2 edits, location known, no interface change, no verification beyond tests | Do it yourself |
+| **L1** | ≥3 edits or commands, confined to one module or a few files, acceptance expressible as commands | One executor, one brief |
 | **L2** | Cross-module change, interface/data migration, or needs multiple subtasks | One executor per subtask |
 
-Non-delegable cases include architectural decisions, requirements clarification, reviewing someone else's work, irreversible or high-impact changes, and work that requires reading most of the codebase before it can be described.
+Non-delegable work is excluded before tier assignment and is also handled by the decision agent: architectural decisions, requirements clarification, reviewing someone else's work, irreversible or high-impact changes, and work that requires reading most of the codebase before it can be described.
 
 A single brief should not exceed 80 lines. If it must, the task is not understood well enough yet — explore it yourself first.
 
@@ -260,6 +245,8 @@ For a discovery-only tool, subclass `AgentAdapter`, skip `build_command`, and re
 agent-bridge/
 ├── SKILL.md                  # Skill instructions loaded by Claude Code
 ├── README.md
+├── assets/
+│   └── agent-bridge-flow.svg # Workflow diagram used in this README
 ├── agents/openai.yaml        # Skill display metadata
 ├── scripts/agent_bridge.py   # The unified runner
 ├── references/
@@ -275,7 +262,7 @@ agent-bridge/
 
 ## Development
 
-The tests use only the standard library:
+The tests use only the standard library. Run them from the skill root:
 
 ```bash
 python3 -m unittest discover -s tests -v
